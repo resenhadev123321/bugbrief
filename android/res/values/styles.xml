@@ -1,11 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="BugBriefTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:colorPrimary">#71fa4c</item>
-        <item name="android:colorPrimaryDark">#050705</item>
-        <item name="android:colorAccent">#71fa4c</item>
-        <item name="android:windowBackground">#050705</item>
-        <item name="android:statusBarColor">#050705</item>
-        <item name="android:navigationBarColor">#050705</item>
+        <item name="android:colorPrimary">#88f96a</item>
+        <item name="android:colorPrimaryDark">#0c0e10</item>
+        <item name="android:colorAccent">#88f96a</item>
+        <item name="android:windowBackground">#0c0e10</item>
+        <item name="android:statusBarColor">#0c0e10</item>
+        <item name="android:navigationBarColor">#0c0e10</item>
+    </style>
+    <style name="BugBriefDialog" parent="android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorAccent">#88f96a</item>
+        <item name="android:colorBackground">#15181a</item>
+        <item name="android:colorBackgroundFloating">#15181a</item>
+        <item name="android:textColorPrimary">#f5f7f6</item>
     </style>
 </resources>

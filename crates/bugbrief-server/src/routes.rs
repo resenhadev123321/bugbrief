@@ -37,8 +37,10 @@ const SAFE_INLINE_MEDIA_MIMES: &[&str] = &[
     "image/gif",
 ];
 
-const AUTH_RATE_WINDOW: Duration = Duration::from_secs(60);
+const RATE_WINDOW: Duration = Duration::from_secs(60);
 const AUTH_MAX_ATTEMPTS_PER_WINDOW: usize = 10;
+const REPORTS_PER_WINDOW: usize = 10;
+const COMMENTS_PER_WINDOW: usize = 20;
 const JSON_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for JSON endpoints
 const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for profile avatar photo
 const MAX_BIO_CHARS: usize = 400;
@@ -51,24 +53,29 @@ pub struct AuthRateLimiter {
 
 impl AuthRateLimiter {
     pub fn check_and_record(&self, key: &str) -> bool {
-        let now = Instant::now();
-        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        self.record(key, AUTH_MAX_ATTEMPTS_PER_WINDOW).is_ok()
+    }
 
-        // Periodic bounded cleanup so memory never grows unboundedly
+    fn record(&self, key: &str, limit: usize) -> Result<(), u64> {
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+        let now = Instant::now();
+
+        // Release inactive buckets once the table grows.
         if map.len() > 2048 {
             map.retain(|_, hits| {
-                hits.retain(|t| now.duration_since(*t) < AUTH_RATE_WINDOW);
+                hits.retain(|t| now.duration_since(*t) < RATE_WINDOW);
                 !hits.is_empty()
             });
         }
 
         let hits = map.entry(key.to_string()).or_default();
-        hits.retain(|t| now.duration_since(*t) < AUTH_RATE_WINDOW);
-        if hits.len() >= AUTH_MAX_ATTEMPTS_PER_WINDOW {
-            return false;
+        hits.retain(|t| now.duration_since(*t) < RATE_WINDOW);
+        if hits.len() >= limit {
+            let wait = RATE_WINDOW.saturating_sub(now.duration_since(hits[0]));
+            return Err(wait.as_secs_f64().ceil().max(1.0) as u64);
         }
         hits.push(now);
-        true
+        Ok(())
     }
 }
 
@@ -260,6 +267,7 @@ fn build_cors_layer(public_base_url: &str) -> CorsLayer {
             Method::DELETE,
             Method::OPTIONS,
         ])
+        .expose_headers([header::RETRY_AFTER])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
@@ -500,6 +508,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     json_and_web_router
         .merge(avatar_upload_router)
         .merge(media_upload_router)
+        .fallback(not_found)
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .with_state(state)
@@ -555,8 +564,18 @@ async fn serve_logo_512() -> impl IntoResponse {
     )
 }
 
-async fn report_viewer_page(Path(id): Path<Uuid>) -> Html<String> {
-    Html(viewer_html(&id.to_string()))
+async fn not_found(uri: axum::http::Uri) -> Response {
+    if uri.path().starts_with("/api/") || uri.path() == "/api" {
+        return json_error(StatusCode::NOT_FOUND, "Rota não encontrada.");
+    }
+    (StatusCode::NOT_FOUND, Html(crate::viewer::not_found_html())).into_response()
+}
+
+async fn report_viewer_page(Path(id): Path<String>) -> Response {
+    match Uuid::parse_str(&id) {
+        Ok(id) => Html(viewer_html(&id.to_string())).into_response(),
+        Err(_) => (StatusCode::NOT_FOUND, Html(crate::viewer::not_found_html())).into_response(),
+    }
 }
 
 fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
@@ -589,12 +608,10 @@ async fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requeste
     verify_active_requester(state, headers).await
 }
 
-fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: &str, account_key: &str) -> bool {
+fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: &str, account_key: &str) -> Result<(), u64> {
     // Always enforce a per-account bucket so rotating spoofed X-Forwarded-For headers cannot bypass rate limiting.
     let acct_bucket = format!("{scope}:acct:{account_key}");
-    if !limiter.check_and_record(&acct_bucket) {
-        return false;
-    }
+    limiter.record(&acct_bucket, AUTH_MAX_ATTEMPTS_PER_WINDOW)?;
     let trust_proxy = std::env::var("TRUST_PROXY")
         .ok()
         .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"));
@@ -610,7 +627,18 @@ fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: 
         "direct"
     };
     let ip_bucket = format!("{scope}:ip:{ip}:{account_key}");
-    limiter.check_and_record(&ip_bucket)
+    limiter.record(&ip_bucket, AUTH_MAX_ATTEMPTS_PER_WINDOW)
+}
+
+fn rate_limited(wait: u64) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, wait.to_string())],
+        Json(serde_json::json!({
+            "error": format!("Limite atingido. Tente novamente em {wait} s."),
+            "retry_after": wait,
+        })),
+    ).into_response()
 }
 
 fn is_valid_email_shape(email: &str) -> bool {
@@ -630,11 +658,8 @@ async fn register(
 ) -> Response {
     let email = req.email.trim().to_lowercase();
 
-    if !check_auth_rate_limit(&state.auth_limiter, &headers, "register", &email) {
-        return json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Muitas tentativas de autenticação. Aguarde um minuto e tente novamente.",
-        );
+    if let Err(wait) = check_auth_rate_limit(&state.auth_limiter, &headers, "register", &email) {
+        return rate_limited(wait);
     }
 
     let name = match sanitize_profile_name(&req.name) {
@@ -704,11 +729,8 @@ async fn login(
 ) -> Response {
     let email = req.email.trim().to_lowercase();
 
-    if !check_auth_rate_limit(&state.auth_limiter, &headers, "login", &email) {
-        return json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Muitas tentativas de login. Aguarde um minuto e tente novamente.",
-        );
+    if let Err(wait) = check_auth_rate_limit(&state.auth_limiter, &headers, "login", &email) {
+        return rate_limited(wait);
     }
 
     if req.password.len() > MAX_PASSWORD_BYTES || !is_valid_email_shape(&email) {
@@ -1034,11 +1056,8 @@ async fn change_password(
         Err(resp) => return resp,
     };
 
-    if !check_auth_rate_limit(&state.auth_limiter, &headers, "password", &user.email) {
-        return json_error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Muitas tentativas de alteração de senha. Aguarde um minuto.",
-        );
+    if let Err(wait) = check_auth_rate_limit(&state.auth_limiter, &headers, "password", &user.email) {
+        return rate_limited(wait);
     }
 
     if req.new_password.chars().count() < MIN_PASSWORD_CHARS
@@ -1129,6 +1148,9 @@ async fn create_report(
         Ok(u) => u,
         Err(resp) => return resp,
     };
+    if let Err(wait) = state.auth_limiter.record(&format!("report:{}", user.user_id), REPORTS_PER_WINDOW) {
+        return rate_limited(wait);
+    }
 
     if req.visibility == Visibility::Local {
         return json_error(
@@ -1217,25 +1239,49 @@ async fn create_report(
         .into_response()
 }
 
-async fn list_my_reports(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+// Match each term against visible report content. Never index the access policy or invite.
+const SEARCH_CONDITION: &str = r#"
+    AND NOT EXISTS (
+        SELECT 1 FROM unnest($1::text[]) AS terms(term)
+        WHERE translate(lower(concat_ws(' ', r.id::text, r.title, r.visibility,
+            r.session_json->>'description', r.session_json->>'expected_result',
+            r.session_json->>'actual_result', r.session_json->>'steps',
+            r.session_json->>'logs', r.session_json->>'environment',
+            (SELECT string_agg(m.filename, ' ') FROM media_assets m WHERE m.report_id = r.id),
+            (SELECT string_agg(c.author_name || ' ' || c.body, ' ') FROM report_comments c WHERE c.report_id = r.id)
+        )), 'áàãâäéèêëíìîïóòõôöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn')
+        NOT LIKE translate(lower(term), 'áàãâäéèêëíìîïóòõôöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn') ESCAPE '\'
+    )
+    ORDER BY r.created_at DESC LIMIT 60
+"#;
+
+fn search_terms(query: ExploreQuery) -> Vec<String> {
+    query.q.unwrap_or_default().split_whitespace().take(12)
+        .map(|word| format!("%{}%", escape_like_pattern(word))).collect()
+}
+
+async fn list_my_reports(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<ExploreQuery>,
+) -> Response {
     let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
-
-    let rows = sqlx::query(
-        "SELECT DISTINCT r.id, r.title, r.visibility, r.created_at,
-                (r.owner_id = $1) AS is_owner
+    let sql = format!(
+        "SELECT r.id, r.title, r.visibility, r.created_at, (r.owner_id = $2) AS is_owner
          FROM reports r
-         LEFT JOIN report_access ra ON ra.report_id = r.id
-         WHERE r.owner_id = $1 OR ra.email = $2
-         ORDER BY r.created_at DESC
-         LIMIT 50",
-    )
-    .bind(user.user_id)
-    .bind(&user.email)
-    .fetch_all(&state.pool)
-    .await;
+         WHERE (r.owner_id = $2 OR EXISTS (
+             SELECT 1 FROM report_access ra WHERE ra.report_id = r.id AND ra.email = $3
+         )) {SEARCH_CONDITION}"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(search_terms(query))
+        .bind(user.user_id)
+        .bind(&user.email)
+        .fetch_all(&state.pool)
+        .await;
 
     let Ok(rows) = rows else {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao consultar relatórios.");
@@ -1264,46 +1310,19 @@ async fn list_public_reports(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ExploreQuery>,
 ) -> Response {
-    let q = query.q.unwrap_or_default().trim().to_lowercase();
-    let escaped = escape_like_pattern(&q);
-    let pattern = format!("%{escaped}%");
-
-    let rows = if q.is_empty() {
-        sqlx::query(
-            "SELECT r.id, r.title, r.created_at,
-                    COALESCE(r.session_json->>'description', '') AS description,
-                    EXISTS(SELECT 1 FROM media_assets m WHERE m.report_id = r.id AND m.mime_type LIKE 'video/%') AS has_video,
-                    (SELECT COUNT(*) FROM media_assets m WHERE m.report_id = r.id) AS media_count,
-                    (SELECT COUNT(*) FROM report_comments c WHERE c.report_id = r.id) AS comment_count,
-                    EXISTS(SELECT 1 FROM report_comments c WHERE c.report_id = r.id AND c.is_solution = TRUE) AS has_solution
-             FROM reports r
-             WHERE r.visibility = 'public'
-             ORDER BY r.created_at DESC
-             LIMIT 60",
-        )
+    let sql = format!(
+        "SELECT r.id, r.title, r.created_at,
+                COALESCE(r.session_json->>'description', '') AS description,
+                EXISTS(SELECT 1 FROM media_assets m WHERE m.report_id = r.id AND m.mime_type LIKE 'video/%') AS has_video,
+                (SELECT COUNT(*) FROM media_assets m WHERE m.report_id = r.id) AS media_count,
+                (SELECT COUNT(*) FROM report_comments c WHERE c.report_id = r.id) AS comment_count,
+                EXISTS(SELECT 1 FROM report_comments c WHERE c.report_id = r.id AND c.is_solution = TRUE) AS has_solution
+         FROM reports r WHERE r.visibility = 'public' {SEARCH_CONDITION}"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(search_terms(query))
         .fetch_all(&state.pool)
-        .await
-    } else {
-        sqlx::query(
-            r#"SELECT r.id, r.title, r.created_at,
-                    COALESCE(r.session_json->>'description', '') AS description,
-                    EXISTS(SELECT 1 FROM media_assets m WHERE m.report_id = r.id AND m.mime_type LIKE 'video/%') AS has_video,
-                    (SELECT COUNT(*) FROM media_assets m WHERE m.report_id = r.id) AS media_count,
-                    (SELECT COUNT(*) FROM report_comments c WHERE c.report_id = r.id) AS comment_count,
-                    EXISTS(SELECT 1 FROM report_comments c WHERE c.report_id = r.id AND c.is_solution = TRUE) AS has_solution
-             FROM reports r
-             WHERE r.visibility = 'public'
-               AND (
-                   LOWER(r.title) LIKE $1 ESCAPE '\'
-                   OR LOWER(COALESCE(r.session_json->>'description', '')) LIKE $1 ESCAPE '\'
-               )
-             ORDER BY r.created_at DESC
-             LIMIT 60"#,
-        )
-        .bind(&pattern)
-        .fetch_all(&state.pool)
-        .await
-    };
+        .await;
 
     let Ok(rows) = rows else {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao buscar relatórios públicos.");
@@ -1404,6 +1423,9 @@ async fn create_comment(
         Ok(u) => u,
         Err(resp) => return resp,
     };
+    if let Err(wait) = state.auth_limiter.record(&format!("comment:{}", user.user_id), COMMENTS_PER_WINDOW) {
+        return rate_limited(wait);
+    }
 
     let loaded = match load_and_authorize(&state, report_id, Some(&user), query.invite.as_deref()).await {
         Ok(r) => r,
@@ -2057,10 +2079,40 @@ mod tests {
                 "x-forwarded-for",
                 HeaderValue::from_str(&format!("10.0.0.{i}")).unwrap(),
             );
-            assert!(check_auth_rate_limit(&limiter, &headers, "login", "victim@corp.com"));
+            assert!(check_auth_rate_limit(&limiter, &headers, "login", "victim@corp.com").is_ok());
         }
         let mut spoofed = HeaderMap::new();
         spoofed.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.99"));
-        assert!(!check_auth_rate_limit(&limiter, &spoofed, "login", "victim@corp.com"));
+        assert!(check_auth_rate_limit(&limiter, &spoofed, "login", "victim@corp.com").is_err());
+    }
+
+    #[test]
+    fn search_treats_wildcards_as_literal_text() {
+        let query = ExploreQuery { q: Some("  botão   100%_ok ".to_owned()) };
+        assert_eq!(search_terms(query), vec!["%botão%", r"%100\%\_ok%"]);
+        assert!(search_terms(ExploreQuery { q: None }).is_empty());
+    }
+
+    #[test]
+    fn limited_requests_return_remaining_time_and_recover() {
+        let limiter = AuthRateLimiter::default();
+        let key = "comment:test";
+        assert_eq!(limiter.record(key, 1), Ok(()));
+        let wait = limiter.record(key, 1).unwrap_err();
+        assert!((1..=60).contains(&wait));
+        let response = rate_limited(wait);
+        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(response.headers()[header::RETRY_AFTER], wait.to_string());
+        limiter.buckets.lock().unwrap().get_mut(key).unwrap()[0] -= RATE_WINDOW;
+        assert_eq!(limiter.record(key, 1), Ok(()));
+    }
+
+    #[tokio::test]
+    async fn missing_pages_and_api_routes_have_distinct_responses() {
+        for (path, mime) in [("/missing", "text/html"), ("/api/missing", "application/json")] {
+            let response = not_found(path.parse().unwrap()).await;
+            assert_eq!(response.status(), StatusCode::NOT_FOUND);
+            assert!(response.headers()[header::CONTENT_TYPE].to_str().unwrap().starts_with(mime));
+        }
     }
 }

@@ -48,10 +48,10 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         rootLayout = new FrameLayout(this);
-        rootLayout.setBackgroundColor(Color.parseColor("#050705"));
+        rootLayout.setBackgroundColor(Color.parseColor("#0c0e10"));
 
         webView = new WebView(this);
-        webView.setBackgroundColor(Color.parseColor("#050705"));
+        webView.setBackgroundColor(Color.parseColor("#0c0e10"));
         rootLayout.addView(webView, new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -274,18 +274,21 @@ public class MainActivity extends Activity {
             box.setPadding(pad, pad, pad, pad);
 
             TextView hint = new TextView(this);
-            hint.setText("Informe o endereço do seu servidor BugBrief (ex.: http://192.168.3.45:8787 no Wi-Fi ou https://seu-site.com):");
-            hint.setTextColor(Color.parseColor("#c5dec1"));
-            hint.setTextSize(13f);
+            hint.setText("Use o endereço da sua rede Wi-Fi ou uma URL com HTTPS para acessar o servidor pela internet.");
+            hint.setTextColor(Color.parseColor("#ced2d3"));
+            hint.setTextSize(14f);
+            hint.setPadding(0, 0, 0, pad / 2);
             box.addView(hint);
 
             EditText input = new EditText(this);
             input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+            input.setSingleLine(true);
+            input.setTextSize(16f);
             input.setText(getServerUrl());
             input.setTextColor(Color.WHITE);
             box.addView(input);
 
-            new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            new AlertDialog.Builder(this, R.style.BugBriefDialog)
                     .setTitle("Servidor BugBrief")
                     .setView(box)
                     .setPositiveButton("Conectar", (d, w) -> {
@@ -308,7 +311,7 @@ public class MainActivity extends Activity {
                                 .apply();
                         loadInitialPage();
                     })
-                    .setNeutralButton("Modo Offline (Local)", (d, w) -> {
+                    .setNeutralButton("Modo local", (d, w) -> {
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                                 .putBoolean(KEY_OFFLINE_ONLY, true)
                                 .apply();

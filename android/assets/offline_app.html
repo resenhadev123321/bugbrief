@@ -4,69 +4,37 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BugBrief Mobile (Local)</title>
+  <link rel="stylesheet" href="ui/base.css" />
+  <link rel="stylesheet" href="ui/feedback.css" />
+  <script src="ui/feedback.js"></script>
   <style>
-    :root {
-      color-scheme: dark;
-      --bg: #050705;
-      --surface: #0e150e;
-      --input: #070b07;
-      --border: #1d2e1b;
-      --text: #f3fff1;
-      --text-soft: #c5dec1;
-      --muted: #7f9a7b;
-      --green: #71fa4c;
-      --green-dim: rgba(113, 250, 76, 0.11);
-      --danger: #ff5a5f;
+    body { width: 100%; max-width: none; min-height: 100vh; box-sizing: border-box; margin: 0; padding: 0 clamp(14px, 2.5vw, 40px) 36px; }
+    .top, .brand, .row { display: flex; align-items: center; gap: 9px; }
+    .top { justify-content: space-between; min-height: 68px; }
+    .brand img { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; }
+    .brand strong { font-size: 19px; letter-spacing: -.04em; }
+    .top .btn { padding: 7px 10px; min-height: 38px; }
+    .top .lang-menu { right: -50px; }
+    .row { flex-wrap: wrap; margin-top: 12px; }
+    .row > .btn { flex: 1 0 auto; min-height: 44px; }
+    .banner, .card { padding: 18px; margin-bottom: 16px; animation: enter .4s var(--ease) backwards; }
+    .banner { background: #2c261c; border: 1px solid #55452d; border-radius: 13px; font-size: 13px; color: #ffdfa5; }
+    h2 { margin: 0 0 14px; font-size: 16px; letter-spacing: -.02em; }
+    .card > label { display: block; margin: 16px 0 6px; font-size: 13px; font-weight: 550; color: var(--text-soft); }
+    .card > label:first-child { margin-top: 0; }
+    .card > label + .row { margin-top: 0; }
+    label.btn { border: 1px dashed #52704e; background: var(--green-dim); padding: 18px; }
+    .item { border-top: 1px solid var(--border); padding: 16px 0 4px; }
+    .item h3 { margin: 0 0 6px; font-size: 16px; color: var(--text); }
+    video, img.preview { margin-top: 12px; }
+    .status.error:not(:empty) { color: var(--danger); }
+    .status:not(:empty) { color: var(--green); margin-top: 12px; animation: enter .3s var(--ease); }
+    #media-name { max-width: 100%; }
+    #media-name:empty { display: none; }
+    #count { color: var(--green); }
+    @media (max-width: 380px) {
+      #btn-cfg span { position: absolute; width: 1px; height: 1px; overflow: hidden; }
     }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      font-family: system-ui, -apple-system, Roboto, sans-serif;
-      background: radial-gradient(600px 300px at 80% -60px, rgba(113,250,76,0.11), transparent 65%), var(--bg);
-      color: var(--text);
-      padding: 16px 14px 48px;
-    }
-    .top {
-      display: flex; justify-content: space-between; align-items: center; gap: 10px;
-      padding-bottom: 12px; margin-bottom: 14px; border-bottom: 1px solid var(--border);
-    }
-    .brand { display: flex; align-items: center; gap: 10px; }
-    .brand img { width: 38px; height: 38px; border-radius: 10px; }
-    .brand strong { font-size: 1.15rem; color: var(--green); display: block; }
-    .brand small { font-size: 11.5px; color: var(--muted); }
-    .banner {
-      background: var(--green-dim); border: 1px solid #2c4728; border-radius: 12px;
-      padding: 12px; margin-bottom: 14px; font-size: 13px; color: var(--text-soft);
-    }
-    .card {
-      background: var(--surface); border: 1px solid var(--border);
-      border-radius: 14px; padding: 16px; margin-bottom: 14px;
-    }
-    h2 { margin: 0 0 12px; font-size: 1rem; color: var(--green); }
-    label { display: block; font-size: 12px; font-weight: 600; color: var(--text-soft); margin: 10px 0 5px; }
-    input, textarea {
-      width: 100%; font: inherit; font-size: 14px; padding: 11px 12px;
-      border-radius: 10px; border: 1px solid var(--border);
-      background: var(--input); color: var(--text);
-    }
-    input:focus, textarea:focus { outline: none; border-color: var(--green); }
-    textarea { min-height: 76px; resize: vertical; }
-    .btn {
-      display: inline-flex; align-items: center; justify-content: center; gap: 6px;
-      font: inherit; font-size: 13.5px; font-weight: 700;
-      padding: 10px 14px; border-radius: 10px; border: 1px solid transparent; cursor: pointer;
-    }
-    .btn-primary { background: var(--green); color: #050705; }
-    .btn-ghost { background: var(--input); color: var(--text); border-color: var(--border); }
-    .btn-danger { background: rgba(255,90,95,0.14); color: #ff9c9f; border-color: rgba(255,90,95,0.35); }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
-    video { width: 100%; max-height: 300px; border-radius: 10px; background: #000; margin-top: 10px; border: 1px solid var(--border); }
-    .item { background: var(--input); border: 1px solid var(--border); border-radius: 12px; padding: 12px; margin-top: 10px; }
-    .item h3 { margin: 0 0 4px; font-size: 15px; color: var(--green); }
-    .status { font-size: 13px; color: var(--green); margin-top: 8px; }
-    .hidden { display: none; }
-  
-
 .lang-wrap { position: relative; display: inline-block; }
 .lang-trigger {
   display: inline-flex; align-items: center; gap: 6px;
@@ -113,11 +81,16 @@
       <img src="logo.png" alt="BugBrief" />
       <div>
         <strong>BugBrief</strong>
-        <small data-i18n="off_sub">Modo local no celular (offline)</small>
+
       </div>
     </div>
     <div style="display:flex;align-items:center;gap:8px;"><span data-lang-picker></span><button id="btn-cfg" class="btn btn-ghost"><svg viewBox="0 0 24 24" width="15" height="15" style="display:inline-block;vertical-align:-3px;flex-shrink:0;" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"><path d="m20.35 8.923l-.366-.204l-.113-.064a2 2 0 0 1-.67-.66c-.018-.027-.034-.056-.066-.112a2 2 0 0 1-.3-1.157l.006-.425c.012-.68.018-1.022-.078-1.328a2 2 0 0 0-.417-.736c-.214-.24-.511-.412-1.106-.754l-.494-.285c-.592-.341-.889-.512-1.204-.577a2 2 0 0 0-.843.007c-.313.07-.606.246-1.191.596l-.003.002l-.354.211c-.056.034-.085.05-.113.066c-.278.155-.588.24-.907.25c-.032.002-.065.002-.13.002l-.13-.001a2 2 0 0 1-.91-.252c-.028-.015-.055-.032-.111-.066l-.357-.214c-.589-.354-.884-.53-1.199-.601a2 2 0 0 0-.846-.006c-.316.066-.612.238-1.205.582l-.003.001l-.488.283l-.005.004c-.588.34-.883.512-1.095.751a2 2 0 0 0-.415.734c-.095.307-.09.649-.078 1.333l.007.424c0 .065.003.097.002.128a2 2 0 0 1-.301 1.027c-.033.056-.048.084-.065.11a2 2 0 0 1-.675.664l-.112.063l-.361.2c-.602.333-.903.5-1.121.738a2 2 0 0 0-.43.73c-.1.307-.1.65-.099 1.338l.002.563c.001.683.003 1.024.104 1.329a2 2 0 0 0 .427.726c.218.236.516.402 1.113.734l.358.199c.061.034.092.05.121.068a2 2 0 0 1 .74.781l.067.12a2 2 0 0 1 .23 1.038l-.007.407c-.012.686-.017 1.03.079 1.337c.085.272.227.523.417.736c.214.24.512.411 1.106.754l.494.285c.593.341.889.512 1.204.577a2 2 0 0 0 .843-.007c.314-.07.607-.246 1.194-.598l.354-.212l.113-.066c.278-.154.588-.24.907-.25l.13-.001h.13c.318.01.63.097.91.252l.092.055l.376.226c.59.354.884.53 1.199.6a2 2 0 0 0 .846.008c.315-.066.613-.239 1.206-.583l.495-.287c.588-.342.883-.513 1.095-.752c.19-.213.33-.463.415-.734c.095-.305.09-.644.078-1.318l-.008-.44v-.127a2 2 0 0 1 .3-1.028l.065-.11a2 2 0 0 1 .675-.664l.11-.061l.002-.001l.361-.2c.602-.334.903-.5 1.122-.738c.194-.21.34-.46.429-.73c.1-.305.1-.647.098-1.327l-.002-.574c-.001-.683-.002-1.025-.103-1.33a2 2 0 0 0-.428-.725c-.217-.236-.515-.402-1.111-.733z"/><path d="M8 12a4 4 0 1 0 8 0a4 4 0 0 0-8 0"/></g></svg> <span data-i18n="off_srv_btn">Servidor</span></button></div>
   </header>
+  <div class="hero page-head">
+    <h1><span data-i18n="new_title_1">Novo</span> <span data-i18n="new_title_2">relatório</span></h1>
+    <p data-i18n="off_sub">Modo local no celular (offline)</p>
+  </div>
+  <script src="ui/landscape.js"></script>
 
   <div id="unreachable-banner" class="banner hidden">
     <div id="unreachable-text"></div>
@@ -128,34 +101,36 @@
   </div>
 
   <section class="card">
-    <h2 data-i18n="off_new">Novo relatório local (com vídeo)</h2>
     <label for="title" data-i18n="lbl_title">Título do bug</label>
-    <input id="title" placeholder="Ex.: Erro ao abrir tela de pedidos" />
+    <input type="text" data-i18n-ph="ph_title" id="title" placeholder="Ex.: Erro ao abrir tela de pedidos" />
 
     <label for="desc" data-i18n="lbl_desc">Explicação do problema</label>
-    <textarea id="desc" placeholder="Explique o que aconteceu no vídeo..."></textarea>
+    <textarea data-i18n-ph="ph_desc" id="desc" placeholder="Explique o que aconteceu no vídeo..."></textarea>
 
     <label for="steps" data-i18n="lbl_steps">Passos para reproduzir</label>
-    <textarea id="steps" placeholder="1. Abrir app&#10;2. Tocar no botão..."></textarea>
+    <textarea data-i18n-ph="ph_steps" id="steps" placeholder="1. Abrir app&#10;2. Tocar no botão..."></textarea>
 
     <label data-i18n="lbl_media">Anexar vídeo da galeria / gravação de tela</label>
     <div class="row">
       <label class="btn btn-ghost" style="margin:0;">
         <svg viewBox="0 0 24 24" width="15" height="15" style="display:inline-block;vertical-align:-3px;flex-shrink:0;" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 6v10.8c0 1.12 0 1.68.218 2.108a2 2 0 0 0 .874.874c.427.218.987.218 2.105.218h11.606c1.118 0 1.677 0 2.104-.218c.377-.192.683-.498.875-.874C21 18.48 21 17.92 21 16.8V9.2c0-1.12 0-1.68-.218-2.108a2 2 0 0 0-.874-.874C19.48 6 18.92 6 17.8 6H12M3 6h9M3 6a2 2 0 0 1 2-2h3.675c.489 0 .734 0 .964.055q.308.075.578.24c.202.124.375.297.72.643L12 6"/></svg> <span data-i18n="off_pick">Escolher vídeo / imagem</span>
-        <input id="media" type="file" accept="video/*,image/*" class="hidden" />
+        <input id="media" type="file" accept="video/*,image/*" />
       </label>
       <span id="media-name" style="font-size:12.5px;color:var(--muted);align-self:center;"></span>
     </div>
+    <button id="clear-file" class="btn btn-danger btn-sm hidden" type="button" style="margin-top:10px"></button>
+    <img id="image-preview" class="hidden" alt="" />
     <video id="preview" controls playsinline class="hidden"></video>
 
     <div class="row">
       <button id="save" class="btn btn-primary" style="flex:1;"><svg viewBox="0 0 24 24" width="15" height="15" style="display:inline-block;vertical-align:-3px;flex-shrink:0;" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 21h12M12 3v14m0 0l5-5m-5 5l-5-5"/></svg> <span data-i18n="off_save">Salvar no celular (local)</span></button>
     </div>
-    <div id="msg" class="status"></div>
+    <div id="msg" role="status" class="status"></div>
   </section>
 
   <section class="card">
     <h2><span data-i18n="off_saved_list">Relatórios salvos neste celular</span> (<span id="count">0</span>)</h2>
+    <input type="search" id="offline-search" data-i18n-ph="btn_search" aria-label="Buscar relatórios" placeholder="Buscar" style="margin-bottom:14px" />
     <div id="list" style="color:var(--muted);font-size:13.5px;">Carregando...</div>
   </section>
 
@@ -211,55 +186,123 @@
       });
     }
 
+    function clearPreview() {
+      for (const el of document.querySelectorAll("#preview, #image-preview")) {
+        if (el.src) URL.revokeObjectURL(el.src);
+        el.removeAttribute("src");
+        el.classList.add("hidden");
+      }
+      document.getElementById("preview").load();
+    }
     let pickedFile = null;
+    const clearFile = document.getElementById("clear-file");
+    function resetFile() {
+      pickedFile = null;
+      document.getElementById("media").value = "";
+      document.getElementById("media-name").textContent = "";
+      clearFile.classList.add("hidden");
+      clearPreview();
+    }
+    clearFile.addEventListener("click", async () => {
+      if (await feedback.confirmRemoval("file", pickedFile.name)) {
+        resetFile();
+        document.getElementById("media").focus();
+      }
+    });
     document.getElementById("media").addEventListener("change", (e) => {
       const f = e.target.files[0]; if (!f) return;
       pickedFile = f;
+      clearFile.textContent = feedback.t("remove");
+      clearFile.classList.remove("hidden");
       document.getElementById("media-name").textContent = f.name;
-      const pv = document.getElementById("preview");
-      if (f.type.startsWith("video/")) {
-        pv.src = URL.createObjectURL(f); pv.classList.remove("hidden");
-      } else {
-        pv.classList.add("hidden");
-      }
+      clearPreview();
+      const pv = document.getElementById(f.type.startsWith("video/") ? "preview" : "image-preview");
+      pv.alt = f.name;
+      pv.src = URL.createObjectURL(f);
+      pv.classList.remove("hidden");
     });
 
     document.getElementById("save").addEventListener("click", async () => {
       const title = document.getElementById("title").value.trim() || "Bug capturado no celular";
       const desc = document.getElementById("desc").value.trim();
       const steps = document.getElementById("steps").value.trim();
-      await putItem({ id: "mob-" + Date.now(), title, desc, steps, file: pickedFile, savedAt: new Date().toISOString() });
+      const save = document.getElementById("save");
+      save.disabled = true;
+      try {
+        await putItem({ id: "mob-" + Date.now(), title, desc, steps, file: pickedFile, savedAt: new Date().toISOString() });
+      } catch {
+        document.getElementById("msg").classList.add("error");
+        document.getElementById("msg").textContent = "Não foi possível salvar. Confira o espaço disponível.";
+        return;
+      } finally {
+        save.disabled = false;
+      }
+      search.value = "";
       document.getElementById("title").value = "";
       document.getElementById("desc").value = "";
       document.getElementById("steps").value = "";
-      pickedFile = null;
-      document.getElementById("media-name").textContent = "";
-      document.getElementById("preview").classList.add("hidden");
+      resetFile();
+      document.getElementById("msg").classList.remove("error");
       document.getElementById("msg").textContent = "Salvo localmente no celular!";
       renderList();
     });
 
+    const search = document.getElementById("offline-search");
+    const box = document.getElementById("list");
+    let records = [];
+    search.addEventListener("input", showResults);
     async function renderList() {
-      const items = (await allItems()).sort((a, b) => b.savedAt.localeCompare(a.savedAt));
-      document.getElementById("count").textContent = String(items.length);
-      const box = document.getElementById("list"); box.textContent = "";
-      if (items.length === 0) {
-        box.textContent = "Nenhum relatório salvo localmente ainda.";
+      box.querySelectorAll("[src^='blob:']").forEach(el => URL.revokeObjectURL(el.src));
+      feedback.loading(box, 1);
+      try {
+        records = (await allItems()).sort((a,b) => b.savedAt.localeCompare(a.savedAt));
+        document.getElementById("count").textContent = String(records.length);
+        showResults();
+      } catch { feedback.error(box, renderList); }
+    }
+    function showResults() {
+      const items = records.filter(item => feedback.matches(item, search.value));
+      box.querySelectorAll("[src^='blob:']").forEach(el => URL.revokeObjectURL(el.src));
+      box.textContent = "";
+      if (!items.length) {
+        if (search.value) feedback.state(box, feedback.t("none"), feedback.t("clear"), () => {
+          search.value = "";
+          showResults();
+          search.focus();
+        });
+        else feedback.state(box, feedback.t("empty"), feedback.t("nav_new"), () => document.getElementById("title").focus());
         return;
       }
       for (const it of items) {
         const div = document.createElement("div"); div.className = "item";
         const h = document.createElement("h3"); h.textContent = it.title; div.appendChild(h);
-        const dt = document.createElement("div"); dt.style.fontSize = "11.5px"; dt.style.color = "#7f9a7b";
+        const dt = document.createElement("div"); dt.style.fontSize = "11.5px"; dt.style.color = "var(--muted)";
         dt.textContent = new Date(it.savedAt).toLocaleString("pt-BR"); div.appendChild(dt);
         if (it.desc) { const p = document.createElement("p"); p.textContent = it.desc; p.style.margin = "6px 0"; div.appendChild(p); }
         if (it.file && it.file.type && it.file.type.startsWith("video/")) {
           const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.src = URL.createObjectURL(it.file);
           div.appendChild(v);
+        } else if (it.file?.type.startsWith("image/")) {
+          const img = document.createElement("img");
+          img.className = "preview";
+          img.src = URL.createObjectURL(it.file);
+          img.alt = it.file.name;
+          div.appendChild(img);
         }
         const del = document.createElement("button"); del.className = "btn btn-danger"; del.style.marginTop = "8px";
-        del.textContent = "Excluir";
-        del.addEventListener("click", async () => { await delItem(it.id); renderList(); });
+        if (it.steps) {
+          const steps = feedback.node("p", "", it.steps);
+          steps.style.whiteSpace = "pre-wrap";
+          div.append(steps);
+        }
+        del.textContent = feedback.t("remove");
+        del.addEventListener("click", async () => {
+          if (!await feedback.confirmRemoval("report", it.title)) return;
+          try {
+            await delItem(it.id);
+            renderList();
+          } catch { feedback.error(box, renderList); }
+        });
         div.appendChild(del);
         box.appendChild(div);
       }
@@ -302,7 +345,7 @@
       ph_actual: "Spinner infinito e erro 500",
       lbl_steps: "Passos para reproduzir (1 por linha)",
       ph_steps: "1. Abrir página de pagamento\n2. Preencher formulário\n3. Clicar em Confirmar",
-      lbl_media: "Vídeo ou imagem de evidência",
+      lbl_media: "Evidências",
       drop_title: "Arraste um vídeo aqui, escolha da galeria ou grave a tela",
       drop_sub: "Suporta .mp4, .webm, .mov e imagens",
       btn_record: "Gravar tela",
@@ -369,7 +412,7 @@
       off_srv_btn: "Servidor",
       off_new: "Novo relatório local (com vídeo)",
       off_pick: "Escolher vídeo / imagem",
-      off_save: "Salvar no celular (local)",
+      off_save: "Salvar no celular",
       off_saved_list: "Relatórios salvos neste celular",
       off_retry: "Tentar conectar",
       off_change_url: "Trocar URL do servidor",
@@ -990,6 +1033,8 @@
       const btn = document.createElement("button");
       btn.type = "button";
       btn.className = "lang-trigger";
+      btn.setAttribute("aria-expanded", "false");
+      btn.setAttribute("aria-label", activeMeta.label);
       btn.innerHTML = '<svg viewBox="0 0 24 24" width="14" height="14" style="flex-shrink:0"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12h5m-5 0a9 9 0 0 0 9 9m-9-9a9 9 0 0 1 9-9m-4 9h8m-8 0c0 4.97 1.79 9 4 9m-4-9c0-4.97 1.79-9 4-9m4 9h5m-5 0c0-4.97-1.79-9-4-9m4 9c0 4.97-1.79 9-4 9m9-9a9 9 0 0 0-9-9m9 9a9 9 0 0 1-9 9"/></svg><span>' + activeMeta.tag + '</span>';
 
       const menu = document.createElement("div");
@@ -1008,6 +1053,7 @@
         localStorage.setItem("bugbrief_lang", "auto");
         menu.classList.add("hidden");
         applyTranslations();
+        host.querySelector(".lang-trigger").focus();
       });
       menu.appendChild(autoBtn);
 
@@ -1029,14 +1075,16 @@
           localStorage.setItem("bugbrief_lang", l.code);
           menu.classList.add("hidden");
           applyTranslations();
+          host.querySelector(".lang-trigger").focus();
         });
         menu.appendChild(opt);
       });
 
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
-        document.querySelectorAll(".lang-menu").forEach((m) => { if (m !== menu) m.classList.add("hidden"); });
-        menu.classList.toggle("hidden");
+        closePickers(menu);
+        const hidden = menu.classList.toggle("hidden");
+        btn.setAttribute("aria-expanded", String(!hidden));
       });
 
       wrap.append(btn, menu);
@@ -1044,9 +1092,22 @@
     });
   }
 
-  document.addEventListener("click", () => {
-    document.querySelectorAll(".lang-menu").forEach((m) => m.classList.add("hidden"));
-  });
+  function closePickers(except) {
+    document.querySelectorAll(".lang-menu").forEach(menu => {
+      if (menu === except) return;
+      menu.classList.add("hidden");
+      menu.previousElementSibling.setAttribute("aria-expanded", "false");
+    });
+  }
+  document.addEventListener("click", () => closePickers());
+  document.addEventListener("keydown", e => {
+    if (e.key !== "Escape") return;
+    const open = document.querySelector(".lang-menu:not(.hidden)");
+    if (!open) return;
+    e.stopPropagation();
+    closePickers();
+    open.previousElementSibling.focus();
+  }, true);
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", applyTranslations);

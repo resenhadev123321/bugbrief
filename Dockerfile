@@ -6,6 +6,7 @@ COPY crates/bugbrief-cli ./crates/bugbrief-cli
 COPY crates/bugbrief-server ./crates/bugbrief-server
 COPY crates/bugbrief-desktop ./crates/bugbrief-desktop
 COPY assets ./assets
+COPY android/assets/ui ./android/assets/ui
 RUN cargo build --release -p bugbrief-server
 
 FROM debian:bookworm-slim

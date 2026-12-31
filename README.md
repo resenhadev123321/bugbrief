@@ -228,6 +228,14 @@ bugbrief sync
 
 ---
 
+## Busca e limites de uso
+
+Use **Ctrl+K** ou **⌘K** no aplicativo para pesquisar páginas, relatórios locais, itens compartilhados com sua conta e publicações da comunidade. As setas percorrem os resultados, **Enter** abre a seleção e **Esc** fecha a busca. Marque **Somente local** antes de digitar para manter a consulta no dispositivo. No Android offline, a busca fica na lista de relatórios salvos.
+
+Na busca online, `GET /api/reports?q=` e `GET /api/public/reports?q=` retornam até 60 relatórios cada, do mais recente para o mais antigo. A busca considera até 12 termos e inclui passos, resultados, ambiente, logs, nomes dos anexos e comentários.
+
+Cada instância do servidor limita, por conta, as tentativas de criar relatórios a 10 e de publicar comentários a 20 em uma janela móvel de 60 segundos. Login, cadastro e troca de senha têm limites independentes de 10 tentativas por minuto. Em caso de HTTP 429, o cabeçalho `Retry-After` indica o tempo restante em segundos. O app mostra uma contagem regressiva e mantém o conteúdo digitado.
+
 ## Endpoints da API (`bugbrief-server`)
 
 | Método | Rota | Descrição |
