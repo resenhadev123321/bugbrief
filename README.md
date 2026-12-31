@@ -14,6 +14,19 @@
 
 ---
 
+## Downloads (Release `v0.1.0`)
+
+Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.0):
+
+| Plataforma | Arquivo | Observação |
+|---|---|---|
+| **Linux (64-bit)** | [`BugBrief_0.1.0_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
+| **Windows (64-bit)** | [`BugBrief_0.1.0_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
+| **Android (7.0–15)** | [`BugBrief_0.1.0_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_android.apk) | Modo online (Neon/comunidade) + modo offline local |
+| **Chrome / Edge / Brave** | [`BugBrief_0.1.0_chrome_extension.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_chrome_extension.zip) | Descompacte e carregue em `chrome://extensions` |
+
+---
+
 ## O que é o BugBrief?
 
 Reportar bugs bem costuma ser lento e frustrante: lembrar passos de reprodução, coletar sistema operacional, navegador, versão do app, erros de console, falhas de rede, gravar vídeo e ainda mascarar tokens ou senhas antes de postar.
