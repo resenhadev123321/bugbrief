@@ -1,5 +1,6 @@
 pub mod access;
 pub mod auth;
+pub mod i18n;
 pub mod icons;
 pub mod routes;
 pub mod storage;

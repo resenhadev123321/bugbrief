@@ -5,6 +5,7 @@
 //! - `/explorar` — public searchable gallery of `visibility = 'public'` bug reports
 //! - `/r/:id` — report & video viewer with community comments (video timestamps + solutions)
 
+use crate::i18n::{I18N_CSS, I18N_SCRIPT};
 use crate::icons::COOLICONS_SPRITE;
 
 pub fn logo_192_png() -> &'static [u8] {
@@ -269,6 +270,7 @@ pub fn viewer_html(report_id: &str) -> String {
   <title>BugBrief — Relatório</title>
   <style>
     {SHARED_CSS}
+    {I18N_CSS}
     .wrap {{ max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }}
     .topbar {{
       display: flex; justify-content: space-between; align-items: center;
@@ -347,28 +349,29 @@ pub fn viewer_html(report_id: &str) -> String {
         <span id="vis-badge" class="badge"><span class="badge-dot"></span>Carregando</span>
         <span id="solved-badge" class="badge badge-solid hidden"><svg class="ico ico-sm"><use href="#ci-check-big"/></svg> Resolvido</span>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <a href="/explorar" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Explorar bugs</a>
-        <a href="/app" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-arrow-left-md"/></svg> Voltar ao App</a>
-        <button id="copy-md" class="btn btn-primary btn-sm hidden"><svg class="ico ico-sm"><use href="#ci-copy"/></svg> Copiar Markdown</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+        <span data-lang-picker></span>
+        <a href="/explorar" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> <span data-i18n="v_explore">Explorar bugs</span></a>
+        <a href="/app" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-arrow-left-md"/></svg> <span data-i18n="v_back">Voltar ao App</span></a>
+        <button id="copy-md" class="btn btn-primary btn-sm hidden"><svg class="ico ico-sm"><use href="#ci-copy"/></svg> <span data-i18n="v_copy_md">Copiar Markdown</span></button>
       </div>
     </header>
 
     <section id="gate" class="card hidden" style="max-width:440px;margin:48px auto;">
-      <h2 class="section-title" style="margin-bottom:8px;">Acesso restrito</h2>
-      <p style="color:var(--muted);font-size:14px;margin:0 0 18px;">
+      <h2 class="section-title" style="margin-bottom:8px;" data-i18n="v_gate_title">Acesso restrito</h2>
+      <p style="color:var(--muted);font-size:14px;margin:0 0 18px;" data-i18n="v_gate_desc">
         Este relatório é privado. Entre com uma conta autorizada pelo criador para assistir ao vídeo e comentar.
       </p>
       <form id="login-form">
         <div class="field">
-          <label class="label" for="email">E-mail autorizado</label>
+          <label class="label" for="email" data-i18n="lbl_email">E-mail autorizado</label>
           <input id="email" type="email" placeholder="voce@empresa.com" required />
         </div>
         <div class="field">
-          <label class="label" for="password">Senha</label>
+          <label class="label" for="password" data-i18n="lbl_pass">Senha</label>
           <input id="password" type="password" placeholder="••••••••" required />
         </div>
-        <button type="submit" class="btn btn-primary" style="width:100%;">Entrar e visualizar</button>
+        <button type="submit" class="btn btn-primary" style="width:100%;" data-i18n="v_gate_btn">Entrar e visualizar</button>
       </form>
       <p id="gate-error" style="color:var(--danger);font-size:13px;margin:12px 0 0;"></p>
     </section>
@@ -382,60 +385,60 @@ pub fn viewer_html(report_id: &str) -> String {
 
       <div id="media-card" class="card hidden">
         <div class="section-head">
-          <h2 class="section-title">Evidências em vídeo / imagem</h2>
-          <span style="font-size:12px;color:var(--muted);">Clique no tempo de um comentário abaixo para pular no vídeo</span>
+          <h2 class="section-title" data-i18n="v_media_title">Evidências em vídeo / imagem</h2>
+          <span style="font-size:12px;color:var(--muted);" data-i18n="v_media_hint">Clique no tempo de um comentário abaixo para pular no vídeo</span>
         </div>
         <div id="media-list" class="stack"></div>
       </div>
 
       <div id="steps-card" class="card hidden">
-        <h2 class="section-title" style="margin-bottom:10px;">Passos para reproduzir</h2>
+        <h2 class="section-title" style="margin-bottom:10px;" data-i18n="v_steps_title">Passos para reproduzir</h2>
         <ol id="steps-list"></ol>
       </div>
 
       <div id="env-card" class="card hidden">
-        <h2 class="section-title" style="margin-bottom:10px;">Ambiente</h2>
+        <h2 class="section-title" style="margin-bottom:10px;" data-i18n="v_env_title">Ambiente</h2>
         <table><tbody id="env-body"></tbody></table>
       </div>
 
       <div id="logs-card" class="card hidden">
-        <h2 class="section-title" style="margin-bottom:10px;">Logs (com redaction)</h2>
+        <h2 class="section-title" style="margin-bottom:10px;" data-i18n="v_logs_title">Logs (com redaction)</h2>
         <pre id="logs-pre"></pre>
       </div>
 
       <!-- COMENTÁRIOS DA COMUNIDADE -->
       <section id="comments-card" class="card">
         <div class="section-head">
-          <h2 class="section-title">Comunidade &amp; ajuda</h2>
+          <h2 class="section-title" data-i18n="v_comments_title">Comunidade &amp; ajuda</h2>
           <span id="comments-count" class="badge">0 comentários</span>
         </div>
 
         <div id="comment-auth-box" class="comment-form hidden">
-          <p style="margin:0 0 10px;font-size:13.5px;color:var(--text-soft);">
+          <p style="margin:0 0 10px;font-size:13.5px;color:var(--text-soft);" data-i18n="v_comment_auth_hint">
             Entre ou crie uma conta rápida para comentar e ajudar a resolver este bug:
           </p>
           <div class="grid-2" style="margin-bottom:10px;">
-            <input id="c-name" type="text" placeholder="Seu nome (para cadastro)" />
-            <input id="c-email" type="email" placeholder="Seu e-mail" />
+            <input id="c-name" type="text" data-i18n-ph="ph_name" placeholder="Seu nome (para cadastro)" />
+            <input id="c-email" type="email" data-i18n-ph="lbl_email" placeholder="Seu e-mail" />
           </div>
           <div class="grid-2" style="margin-bottom:10px;">
-            <input id="c-pass" type="password" placeholder="Senha (mín. 8 caracteres)" />
+            <input id="c-pass" type="password" data-i18n-ph="lbl_pass" placeholder="Senha (mín. 8 caracteres)" />
             <div style="display:flex;gap:8px;">
-              <button id="c-login" type="button" class="btn btn-primary" style="flex:1;">Entrar</button>
-              <button id="c-register" type="button" class="btn btn-ghost" style="flex:1;">Criar conta</button>
+              <button id="c-login" type="button" class="btn btn-primary" style="flex:1;" data-i18n="btn_login">Entrar</button>
+              <button id="c-register" type="button" class="btn btn-ghost" style="flex:1;" data-i18n="btn_register">Criar conta</button>
             </div>
           </div>
         </div>
 
         <form id="comment-form" class="comment-form hidden">
-          <label class="label" for="comment-body">Escreva uma dica, pergunta ou possível solução</label>
-          <textarea id="comment-body" placeholder="Ex.: No segundo 0:12 dá pra ver que o header Content-Type faltou na requisição..." required></textarea>
+          <label class="label" for="comment-body" data-i18n="v_comment_lbl">Escreva uma dica, pergunta ou possível solução</label>
+          <textarea id="comment-body" data-i18n-ph="v_comment_ph" placeholder="Ex.: No segundo 0:12 dá pra ver que o header Content-Type faltou na requisição..." required></textarea>
           <div class="pin-row">
             <label id="pin-video-wrap" class="pin-check hidden">
               <input id="pin-video-ts" type="checkbox" />
-              <span>Marcar momento atual do vídeo (<strong id="pin-video-label" style="color:var(--green);">0:00</strong>)</span>
+              <span><span data-i18n="v_pin_video">Marcar momento atual do vídeo</span> (<strong id="pin-video-label" style="color:var(--green);">0:00</strong>)</span>
             </label>
-            <button type="submit" class="btn btn-primary">Publicar comentário</button>
+            <button type="submit" class="btn btn-primary" data-i18n="v_publish_comment">Publicar comentário</button>
           </div>
         </form>
 
@@ -760,6 +763,7 @@ pub fn viewer_html(report_id: &str) -> String {
 
     loadReport();
   </script>
+  {I18N_SCRIPT}
 </body>
 </html>"##
     )
@@ -771,6 +775,8 @@ pub fn explore_html() -> &'static str {
     HTML.get_or_init(|| {
         EXPLORE_HTML_TEMPLATE
             .replace("__SHARED_CSS__", SHARED_CSS)
+            .replace("__I18N_CSS__", I18N_CSS)
+            .replace("__I18N_SCRIPT__", I18N_SCRIPT)
             .replace("__COOLICONS__", COOLICONS_SPRITE)
     })
 }
@@ -785,6 +791,7 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
   <title>BugBrief — Explorar Bugs Públicos</title>
   <style>
     __SHARED_CSS__
+    __I18N_CSS__
     .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
     .topbar {
       display: flex; justify-content: space-between; align-items: center;
@@ -831,25 +838,28 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
           <img src="/logo-192.png" alt="BugBrief" class="logo" />
           <strong style="font-size:1.1rem;color:var(--green);">BugBrief</strong>
         </a>
-        <span class="badge"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Comunidade</span>
+        <span class="badge"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> <span data-i18n="nav_community">Comunidade</span></span>
       </div>
-      <a href="/app" class="btn btn-primary btn-sm"><svg class="ico ico-sm"><use href="#ci-add-plus"/></svg> Reportar bug</a>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <span data-lang-picker></span>
+        <a href="/app" class="btn btn-primary btn-sm"><svg class="ico ico-sm"><use href="#ci-add-plus"/></svg> <span data-i18n="btn_report_bug">Reportar bug</span></a>
+      </div>
     </header>
 
     <section class="hero">
-      <h1>Base pública de <span>bugs</span></h1>
-      <p>Pesquise bugs públicos, assista aos vídeos e comente para ajudar a comunidade a resolver.</p>
+      <h1><span data-i18n="exp_h1" style="color:var(--text);">Base pública de</span> <span data-i18n="exp_h2">bugs</span></h1>
+      <p data-i18n="exp_sub">Pesquise bugs públicos, assista aos vídeos e comente para ajudar a comunidade a resolver.</p>
     </section>
 
     <form id="search-form" class="search-bar">
-      <input id="q" type="search" placeholder="Buscar por título ou descrição (ex.: login, checkout, erro 500)..." />
-      <button type="submit" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-search-magnifying-glass"/></svg> Buscar</button>
+      <input id="q" type="search" data-i18n-ph="ph_search" placeholder="Buscar por título ou descrição (ex.: login, checkout, erro 500)..." />
+      <button type="submit" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-search-magnifying-glass"/></svg> <span data-i18n="btn_search">Buscar</span></button>
     </form>
 
     <div class="filters">
-      <button type="button" class="filter-pill active" data-filter="all">Todos</button>
-      <button type="button" class="filter-pill" data-filter="video">Com vídeo</button>
-      <button type="button" class="filter-pill" data-filter="solved">Resolvidos</button>
+      <button type="button" class="filter-pill active" data-filter="all" data-i18n="flt_all">Todos</button>
+      <button type="button" class="filter-pill" data-filter="video" data-i18n="flt_video">Com vídeo</button>
+      <button type="button" class="filter-pill" data-filter="solved" data-i18n="flt_solved">Resolvidos</button>
     </div>
 
     <section id="results" class="results"></section>
@@ -948,6 +958,7 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
 
     runSearch("");
   </script>
+  __I18N_SCRIPT__
 </body>
 </html>"##;
 
@@ -957,6 +968,8 @@ pub fn app_html() -> &'static str {
     HTML.get_or_init(|| {
         APP_HTML_TEMPLATE
             .replace("__SHARED_CSS__", SHARED_CSS)
+            .replace("__I18N_CSS__", I18N_CSS)
+            .replace("__I18N_SCRIPT__", I18N_SCRIPT)
             .replace("__COOLICONS__", COOLICONS_SPRITE)
     })
 }
@@ -973,6 +986,7 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
   <title>BugBrief</title>
   <style>
     __SHARED_CSS__
+    __I18N_CSS__
     .shell {
       display: grid;
       grid-template-columns: 248px minmax(0, 1fr);
@@ -1167,17 +1181,20 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
               <div class="sb-sub">Local-first &amp; Neon</div>
             </div>
           </div>
-          <button id="android-cfg-btn" class="btn btn-ghost btn-sm hidden" type="button" title="Configurar servidor"><svg class="ico ico-sm"><use href="#ci-settings"/></svg></button>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span data-lang-picker></span>
+            <button id="android-cfg-btn" class="btn btn-ghost btn-sm hidden" type="button" title="Configurar servidor"><svg class="ico ico-sm"><use href="#ci-settings"/></svg></button>
+          </div>
         </div>
         <nav class="nav">
-          <button class="nav-btn active" data-view="new"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-add-plus"/></svg> Novo Relatório</span></button>
+          <button class="nav-btn active" data-view="new"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-add-plus"/></svg> <span data-i18n="nav_new">Novo Relatório</span></span></button>
           <button class="nav-btn" data-view="local">
-            <span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-folder"/></svg> Salvos no App</span>
+            <span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-folder"/></svg> <span data-i18n="nav_local">Salvos no App</span></span>
             <span id="nav-local-count" class="badge">0</span>
           </button>
-          <button class="nav-btn" data-view="cloud"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-cloud"/></svg> Meus no Site</span></button>
-          <a class="nav-btn" href="/explorar"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-globe"/></svg> Comunidade</span><svg class="ico ico-sm"><use href="#ci-external-link"/></svg></a>
-          <button class="nav-btn" data-view="account"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-user-01"/></svg> Conta &amp; Servidor</span></button>
+          <button class="nav-btn" data-view="cloud"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-cloud"/></svg> <span data-i18n="nav_cloud">Meus no Site</span></span></button>
+          <a class="nav-btn" href="/explorar"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-globe"/></svg> <span data-i18n="nav_community">Comunidade</span></span><svg class="ico ico-sm"><use href="#ci-external-link"/></svg></a>
+          <button class="nav-btn" data-view="account"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-user-01"/></svg> <span data-i18n="nav_account">Conta &amp; Servidor</span></span></button>
         </nav>
       </div>
       <div class="sb-foot">
@@ -1197,51 +1214,51 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
       <section id="view-new">
         <div class="page-head">
           <div>
-            <h1>Novo <span>relatório</span></h1>
-            <p>Grave ou anexe o vídeo, explique o bug e decida se fica só no aparelho ou vai para a comunidade.</p>
+            <h1><span data-i18n="new_title_1" style="color:var(--text);">Novo</span> <span data-i18n="new_title_2">relatório</span></h1>
+            <p data-i18n="new_sub">Grave ou anexe o vídeo, explique o bug e decida se fica só no aparelho ou vai para a comunidade.</p>
           </div>
-          <span class="badge"><svg class="ico ico-sm"><use href="#ci-shield-check"/></svg> Redaction ativa</span>
+          <span class="badge"><svg class="ico ico-sm"><use href="#ci-shield-check"/></svg> <span data-i18n="redaction_active">Redaction ativa</span></span>
         </div>
 
         <div class="card">
           <div class="field">
-            <label class="label" for="title">Título do bug</label>
-            <input id="title" type="text" placeholder="Ex.: Botão de salvar trava com erro 500 no checkout" />
+            <label class="label" for="title" data-i18n="lbl_title">Título do bug</label>
+            <input id="title" type="text" data-i18n-ph="ph_title" placeholder="Ex.: Botão de salvar trava com erro 500 no checkout" />
           </div>
 
           <div class="field">
-            <label class="label" for="description">Explicação do problema</label>
-            <textarea id="description" placeholder="Explique rapidamente o contexto e o que acontece no vídeo..."></textarea>
+            <label class="label" for="description" data-i18n="lbl_desc">Explicação do problema</label>
+            <textarea id="description" data-i18n-ph="ph_desc" placeholder="Explique rapidamente o contexto e o que acontece no vídeo..."></textarea>
           </div>
 
           <div class="grid-2">
             <div class="field">
-              <label class="label" for="expected">Resultado esperado</label>
-              <input id="expected" type="text" placeholder="Deveria salvar e confirmar" />
+              <label class="label" for="expected" data-i18n="lbl_expected">Resultado esperado</label>
+              <input id="expected" type="text" data-i18n-ph="ph_expected" placeholder="Deveria salvar e confirmar" />
             </div>
             <div class="field">
-              <label class="label" for="actual">Resultado obtido</label>
-              <input id="actual" type="text" placeholder="Spinner infinito e erro 500" />
+              <label class="label" for="actual" data-i18n="lbl_actual">Resultado obtido</label>
+              <input id="actual" type="text" data-i18n-ph="ph_actual" placeholder="Spinner infinito e erro 500" />
             </div>
           </div>
 
           <div class="field">
-            <label class="label" for="steps">Passos para reproduzir (1 por linha)</label>
-            <textarea id="steps" placeholder="1. Abrir página de pagamento&#10;2. Preencher formulário&#10;3. Clicar em Confirmar"></textarea>
+            <label class="label" for="steps" data-i18n="lbl_steps">Passos para reproduzir (1 por linha)</label>
+            <textarea id="steps" data-i18n-ph="ph_steps" placeholder="1. Abrir página de pagamento&#10;2. Preencher formulário&#10;3. Clicar em Confirmar"></textarea>
           </div>
 
           <div class="field">
-            <label class="label">Vídeo ou imagem de evidência</label>
+            <label class="label" data-i18n="lbl_media">Vídeo ou imagem de evidência</label>
             <div id="dropzone" class="dropzone">
               <div class="dropzone-info">
-                <strong id="video-label">Arraste um vídeo aqui, escolha da galeria ou grave a tela</strong>
-                <span>Suporta .mp4, .webm, .mov e imagens</span>
+                <strong id="video-label" data-i18n="drop_title">Arraste um vídeo aqui, escolha da galeria ou grave a tela</strong>
+                <span data-i18n="drop_sub">Suporta .mp4, .webm, .mov e imagens</span>
               </div>
               <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                <button id="rec-start" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-monitor-play"/></svg> Gravar tela</button>
-                <button id="rec-stop" type="button" class="btn btn-danger hidden"><svg class="ico ico-sm"><use href="#ci-stop-circle"/></svg> Parar gravação</button>
+                <button id="rec-start" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-monitor-play"/></svg> <span data-i18n="btn_record">Gravar tela</span></button>
+                <button id="rec-stop" type="button" class="btn btn-danger hidden"><svg class="ico ico-sm"><use href="#ci-stop-circle"/></svg> <span data-i18n="btn_stop_rec">Parar gravação</span></button>
                 <label class="btn btn-ghost" style="margin:0;">
-                  <svg class="ico ico-sm"><use href="#ci-folder"/></svg> Escolher arquivo
+                  <svg class="ico ico-sm"><use href="#ci-folder"/></svg> <span data-i18n="btn_pick_file">Escolher arquivo</span>
                   <input id="video-file" type="file" accept="video/*,image/*" class="hidden" />
                 </label>
               </div>
@@ -1250,25 +1267,25 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
           </div>
 
           <div class="field">
-            <label class="label">Quem pode ver e comentar neste relatório?</label>
+            <label class="label" data-i18n="lbl_visibility">Quem pode ver e comentar neste relatório?</label>
             <div class="vis-grid" id="vis-grid">
               <div class="vis-card selected" data-vis="local">
-                <strong><svg class="ico ico-sm"><use href="#ci-lock"/></svg> Somente local</strong>
-                <span>Fica salvo só neste dispositivo. Nada sai da sua máquina.</span>
+                <strong><svg class="ico ico-sm"><use href="#ci-lock"/></svg> <span data-i18n="vis_local_t">Somente local</span></strong>
+                <span data-i18n="vis_local_d">Fica salvo só neste dispositivo. Nada sai da sua máquina.</span>
               </div>
               <div class="vis-card" data-vis="private">
-                <strong><svg class="ico ico-sm"><use href="#ci-users"/></svg> Privado (restrito)</strong>
-                <span>Envia para o Neon. Só e-mails autorizados ou convite abrem e comentam.</span>
+                <strong><svg class="ico ico-sm"><use href="#ci-users"/></svg> <span data-i18n="vis_priv_t">Privado (restrito)</span></strong>
+                <span data-i18n="vis_priv_d">Envia para o Neon. Só e-mails autorizados ou convite abrem e comentam.</span>
               </div>
               <div class="vis-card" data-vis="public">
-                <strong><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Público na comunidade</strong>
-                <span>Aparece em /explorar para a comunidade ver, comentar e sugerir soluções.</span>
+                <strong><svg class="ico ico-sm"><use href="#ci-globe"/></svg> <span data-i18n="vis_pub_t">Público na comunidade</span></strong>
+                <span data-i18n="vis_pub_d">Aparece em /explorar para a comunidade ver, comentar e sugerir soluções.</span>
               </div>
             </div>
           </div>
 
           <div id="allowed-box" class="field hidden">
-            <label class="label" for="allowed-emails">E-mails autorizados (separados por vírgula)</label>
+            <label class="label" for="allowed-emails" data-i18n="lbl_allowed">E-mails autorizados (separados por vírgula)</label>
             <input id="allowed-emails" type="text" placeholder="dev@empresa.com, qa@empresa.com" />
           </div>
 
@@ -1277,8 +1294,8 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
               Modo atual: salvo somente no dispositivo (IndexedDB).
             </span>
             <div style="display:flex;gap:10px;flex-wrap:wrap;">
-              <button id="save-local" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-download"/></svg> Salvar local</button>
-              <button id="send-server" type="button" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-cloud-upload"/></svg> Enviar para o site</button>
+              <button id="save-local" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-download"/></svg> <span data-i18n="btn_save_local">Salvar local</span></button>
+              <button id="send-server" type="button" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-cloud-upload"/></svg> <span data-i18n="btn_send_site">Enviar para o site</span></button>
             </div>
           </div>
         </div>
@@ -1288,14 +1305,14 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
       <section id="view-local" class="hidden">
         <div class="page-head">
           <div>
-            <h1>Salvos no <span>app</span></h1>
-            <p>Seus relatórios e vídeos armazenados offline neste dispositivo.</p>
+            <h1><span data-i18n="local_h1" style="color:var(--text);">Salvos no</span> <span data-i18n="local_h2">app</span></h1>
+            <p data-i18n="local_sub">Seus relatórios e vídeos armazenados offline neste dispositivo.</p>
           </div>
         </div>
         <div class="stats-row">
-          <div class="stat"><strong id="stat-total">0</strong><span>Total no app</span></div>
-          <div class="stat"><strong id="stat-videos">0</strong><span>Com vídeo anexado</span></div>
-          <div class="stat"><strong id="stat-synced">0</strong><span>Sincronizados no site</span></div>
+          <div class="stat"><strong id="stat-total">0</strong><span data-i18n="stat_total">Total no app</span></div>
+          <div class="stat"><strong id="stat-videos">0</strong><span data-i18n="stat_videos">Com vídeo anexado</span></div>
+          <div class="stat"><strong id="stat-synced">0</strong><span data-i18n="stat_synced">Sincronizados no site</span></div>
         </div>
         <div id="local-list" class="library-grid"></div>
       </section>
@@ -1304,8 +1321,8 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
       <section id="view-cloud" class="hidden">
         <div class="page-head">
           <div>
-            <h1>Meus no <span>site</span></h1>
-            <p>Relatórios enviados ou compartilhados com você no Neon — abra para ver comentários da comunidade.</p>
+            <h1><span data-i18n="cloud_h1" style="color:var(--text);">Meus no</span> <span data-i18n="cloud_h2">site</span></h1>
+            <p data-i18n="cloud_sub">Relatórios enviados ou compartilhados com você no Neon — abra para ver comentários da comunidade.</p>
           </div>
         </div>
         <div id="cloud-list" class="library-grid"></div>
@@ -1315,39 +1332,38 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
       <section id="view-account" class="hidden">
         <div class="page-head">
           <div>
-            <h1>Conta &amp; <span>servidor</span></h1>
-            <p>Necessária para enviar vídeos ao Neon e comentar nos bugs da comunidade.</p>
+            <h1><span data-i18n="acc_h1" style="color:var(--text);">Conta &amp;</span> <span data-i18n="acc_h2">servidor</span></h1>
+            <p data-i18n="acc_sub">Necessária para enviar vídeos ao Neon e comentar nos bugs da comunidade.</p>
           </div>
         </div>
         <div class="card" style="max-width:520px;">
           <div id="logged-out-box">
             <div class="field">
-              <label class="label" for="auth-name">Nome (para criar conta)</label>
-              <input id="auth-name" type="text" placeholder="Seu nome" />
+              <label class="label" for="auth-name" data-i18n="lbl_name">Nome (para criar conta)</label>
+              <input id="auth-name" type="text" data-i18n-ph="ph_name" placeholder="Seu nome" />
             </div>
             <div class="field">
-              <label class="label" for="auth-email">E-mail</label>
+              <label class="label" for="auth-email" data-i18n="lbl_email">E-mail</label>
               <input id="auth-email" type="email" placeholder="voce@empresa.com" />
             </div>
             <div class="field">
-              <label class="label" for="auth-pass">Senha (mín. 8 caracteres)</label>
+              <label class="label" for="auth-pass" data-i18n="lbl_pass">Senha (mín. 8 caracteres)</label>
               <input id="auth-pass" type="password" placeholder="••••••••" />
             </div>
             <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
-              <button id="btn-login" type="button" class="btn btn-primary">Entrar</button>
-              <button id="btn-register" type="button" class="btn btn-ghost">Criar conta</button>
+              <button id="btn-login" type="button" class="btn btn-primary" data-i18n="btn_login">Entrar</button>
+              <button id="btn-register" type="button" class="btn btn-ghost" data-i18n="btn_register">Criar conta</button>
             </div>
           </div>
 
           <div id="logged-in-box" class="hidden">
             <span class="badge" style="margin-bottom:12px;"><span class="badge-dot"></span>Conectado</span>
             <p id="logged-email" style="font-size:15px;font-weight:700;margin:0 0 16px;"></p>
-            <button id="btn-logout" type="button" class="btn btn-danger">Sair da conta</button>
+            <button id="btn-logout" type="button" class="btn btn-danger" data-i18n="btn_logout">Sair da conta</button>
           </div>
 
           <div id="android-server-card" class="hidden" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
-            <p style="margin:0 0 10px;font-size:13px;color:var(--muted);">Configuração do app Android (URL do servidor ou modo offline):</p>
-            <button id="android-cfg-btn-2" type="button" class="btn btn-ghost">Alterar endereço do servidor</button>
+            <button id="android-cfg-btn-2" type="button" class="btn btn-ghost" data-i18n="btn_change_srv">Alterar endereço do servidor</button>
           </div>
         </div>
       </section>
@@ -1691,5 +1707,6 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
     refreshAuthUI();
     renderLocalList();
   </script>
+  __I18N_SCRIPT__
 </body>
 </html>"##;
