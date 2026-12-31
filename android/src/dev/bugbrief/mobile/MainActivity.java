@@ -110,8 +110,23 @@ public class MainActivity extends Activity {
 
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
                 intent.addCategory(Intent.CATEGORY_OPENABLE);
-                intent.setType("*/*");
-                intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*"});
+                String[] accept = fileChooserParams != null ? fileChooserParams.getAcceptTypes() : null;
+                boolean imageOnly = accept != null && accept.length > 0;
+                if (imageOnly) {
+                    for (String t : accept) {
+                        if (t != null && !t.isEmpty() && !t.startsWith("image/")) {
+                            imageOnly = false;
+                            break;
+                        }
+                    }
+                }
+                if (imageOnly) {
+                    intent.setType("image/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"image/png", "image/jpeg", "image/webp", "image/gif"});
+                } else {
+                    intent.setType("*/*");
+                    intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*"});
+                }
 
                 try {
                     startActivityForResult(

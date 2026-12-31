@@ -42,6 +42,38 @@ impl LocalMediaStorage {
         Ok(key)
     }
 
+    pub async fn save_avatar(
+        &self,
+        user_id: &str,
+        asset_id: &str,
+        ext: &str,
+        bytes: &[u8],
+    ) -> Result<String, String> {
+        let safe_ext = if ext.len() <= 6 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+            ext
+        } else {
+            "png"
+        };
+        let dir = self.root.join("avatars").join(user_id);
+        fs::create_dir_all(&dir)
+            .await
+            .map_err(|e| format!("Falha ao criar pasta de avatar: {e}"))?;
+
+        let key = format!("avatars/{user_id}/{asset_id}.{safe_ext}");
+        let full_path = self.safe_path(&key)?;
+        fs::write(&full_path, bytes)
+            .await
+            .map_err(|e| format!("Falha ao gravar foto de perfil: {e}"))?;
+
+        Ok(key)
+    }
+
+    pub async fn delete(&self, storage_key: &str) -> Result<(), String> {
+        let full_path = self.safe_path(storage_key)?;
+        let _ = fs::remove_file(&full_path).await;
+        Ok(())
+    }
+
     pub async fn read_all(&self, storage_key: &str) -> Result<Vec<u8>, String> {
         let full_path = self.safe_path(storage_key)?;
         fs::read(&full_path)
@@ -69,7 +101,13 @@ impl LocalMediaStorage {
     }
 
     fn safe_path(&self, storage_key: &str) -> Result<PathBuf, String> {
-        if storage_key.contains("..") || storage_key.starts_with('/') {
+        if storage_key.is_empty()
+            || storage_key.contains("..")
+            || storage_key.starts_with('/')
+            || storage_key.contains('\\')
+            || storage_key.contains(':')
+            || storage_key.contains('\0')
+        {
             return Err("Chave de storage inválida.".into());
         }
         Ok(self.root.join(storage_key))

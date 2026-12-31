@@ -45,13 +45,16 @@ pub fn manifest_json() -> &'static str {
 
 pub fn service_worker_js() -> &'static str {
     r#"
-const CACHE = 'bugbrief-pwa-v4';
+const CACHE = 'bugbrief-pwa-v5';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/app', '/explorar', '/manifest.webmanifest', '/logo-192.png'])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(self.clients.claim());
+  e.waitUntil(
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
@@ -196,7 +199,7 @@ a:hover { text-decoration: underline; }
   margin: 0 0 6px;
 }
 .field { margin-bottom: 14px; }
-input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {
+input[type="text"], input[type="email"], input[type="password"], input[type="search"], input[type="url"], textarea, select {
   width: 100%;
   font: inherit;
   font-size: 14px;
@@ -256,6 +259,32 @@ pre {
 }
 .toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
 .toast.error { border-color: var(--danger); color: #ffb3b5; }
+
+/* Avatars */
+.avatar {
+  border-radius: 999px;
+  border: 2px solid var(--border-strong);
+  background: var(--green-dim);
+  color: var(--green);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  overflow: hidden;
+  flex-shrink: 0;
+  text-transform: uppercase;
+  user-select: none;
+}
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.avatar-lg { width: 84px; height: 84px; font-size: 28px; border-color: var(--green); box-shadow: 0 0 22px -8px rgba(113, 250, 76, 0.55); }
+.avatar-md { width: 48px; height: 48px; font-size: 18px; border-color: var(--green); }
+.avatar-sm { width: 34px; height: 34px; font-size: 13px; }
+.avatar-xs { width: 28px; height: 28px; font-size: 11px; border-width: 1.5px; }
 "#;
 
 pub fn viewer_html(report_id: &str) -> String {
@@ -531,6 +560,7 @@ pub fn viewer_html(report_id: &str) -> String {
       if (data.media && data.media.length > 0) {{
         document.getElementById("media-card").classList.remove("hidden");
         for (const m of data.media) {{
+          if (!m.stream_url || !String(m.stream_url).startsWith("/api/reports/")) continue;
           if (m.mime_type.startsWith("video/")) {{
             const v = document.createElement("video");
             v.controls = true; v.playsInline = true; v.src = m.stream_url;
@@ -611,10 +641,40 @@ pub fn viewer_html(report_id: &str) -> String {
 
         const left = document.createElement("div");
         left.style.display = "flex"; left.style.alignItems = "center"; left.style.gap = "8px"; left.style.flexWrap = "wrap";
+
+        const av = document.createElement("span");
+        av.className = "avatar avatar-xs";
+        if (c.author_avatar_url && String(c.author_avatar_url).startsWith("/api/users/")) {{
+          const im = document.createElement("img");
+          im.src = c.author_avatar_url;
+          im.alt = c.author_name || "Avatar";
+          av.appendChild(im);
+        }} else {{
+          av.textContent = (c.author_name || "?").trim().charAt(0).toUpperCase() || "?";
+        }}
+        left.appendChild(av);
+
         const author = document.createElement("span");
         author.className = "comment-author";
         author.textContent = c.author_name;
+        if (c.author_bio) author.title = c.author_bio;
         left.appendChild(author);
+
+        if (c.author_website && (String(c.author_website).startsWith("https://") || String(c.author_website).startsWith("http://"))) {{
+          const siteLink = document.createElement("a");
+          siteLink.href = c.author_website;
+          siteLink.target = "_blank";
+          siteLink.rel = "noopener noreferrer";
+          siteLink.className = "badge badge-muted";
+          siteLink.style.padding = "2px 8px";
+          siteLink.style.fontSize = "11px";
+          try {{
+            siteLink.textContent = new URL(c.author_website).hostname.replace(/^www\./, "");
+          }} catch {{
+            siteLink.textContent = "site";
+          }}
+          left.appendChild(siteLink);
+        }}
 
         if (c.is_solution) {{
           const sol = document.createElement("span");
@@ -882,6 +942,7 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
         return;
       }
       for (const item of items) {
+        if (!item.viewer_url || !String(item.viewer_url).startsWith("/r/")) continue;
         const a = document.createElement("a");
         a.className = "bug-card";
         a.href = item.viewer_url;
@@ -920,7 +981,7 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
         }
         const c = document.createElement("span");
         c.className = "badge badge-muted";
-        c.innerHTML = '<svg class="ico ico-sm"><use href="#ci-chat-circle"/></svg> ' + (item.comment_count || 0);
+        c.innerHTML = '<svg class="ico ico-sm"><use href="#ci-chat-circle"/></svg> ' + Number(item.comment_count || 0);
         badges.appendChild(c);
 
         meta.appendChild(badges);
@@ -1156,7 +1217,124 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
     .stat strong { display: block; font-size: 1.45rem; color: var(--green); }
     .stat span { font-size: 12px; color: var(--muted); }
 
+    /* Auth segmented tabs & password strength */
+    .auth-tabs {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 4px;
+      border-radius: 11px;
+      background: var(--input);
+      border: 1px solid var(--border);
+      margin-bottom: 18px;
+    }
+    .auth-tab {
+      border: 0;
+      border-radius: 8px;
+      padding: 9px 12px;
+      background: transparent;
+      color: var(--muted);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background .14s ease, color .14s ease;
+    }
+    .auth-tab.active {
+      background: var(--green);
+      color: #050705;
+    }
+    .pw-wrap { position: relative; }
+    .pw-wrap input { padding-right: 76px; }
+    .pw-toggle {
+      position: absolute;
+      right: 8px;
+      top: 50%;
+      transform: translateY(-50%);
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 4px 8px;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .pw-toggle:hover { border-color: var(--green); color: var(--green); }
+    .pw-meter {
+      height: 5px;
+      border-radius: 999px;
+      background: var(--border);
+      margin-top: 7px;
+      overflow: hidden;
+    }
+    .pw-meter > span {
+      display: block;
+      height: 100%;
+      width: 0%;
+      background: var(--danger);
+      transition: width .2s ease, background .2s ease;
+    }
+    .pw-hint { font-size: 11.5px; color: var(--muted); margin-top: 4px; }
+
+    /* Profile customization layout */
+    .profile-layout {
+      display: grid;
+      grid-template-columns: 310px minmax(0, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    .profile-preview {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      gap: 10px;
+    }
+    .profile-preview-name { font-size: 1.15rem; font-weight: 800; color: var(--text); margin: 2px 0 0; word-break: break-word; }
+    .profile-preview-email { font-size: 12.5px; color: var(--muted); margin: 0; word-break: break-all; }
+    .profile-preview-bio { font-size: 13.5px; color: var(--text-soft); line-height: 1.5; margin: 4px 0 0; white-space: pre-wrap; word-break: break-word; }
+    .profile-preview-site {
+      display: inline-flex; align-items: center; gap: 6px;
+      margin-top: 4px; padding: 5px 11px; border-radius: 999px;
+      background: var(--green-dim); border: 1px solid var(--border-strong);
+      color: var(--green); font-size: 12.5px; font-weight: 600; max-width: 100%;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .photo-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      padding: 14px;
+      border-radius: 12px;
+      background: var(--input);
+      border: 1px solid var(--border);
+      margin-bottom: 16px;
+    }
+    .sb-user-chip {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      padding: 9px 10px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--input);
+      color: var(--text);
+      font: inherit;
+      text-align: left;
+      cursor: pointer;
+      transition: border-color .14s ease, background .14s ease;
+    }
+    .sb-user-chip:hover { border-color: var(--green); background: var(--surface); }
+    .sb-user-meta { min-width: 0; flex: 1; }
+    .sb-user-name { font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .sb-user-sub { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
     @media (max-width: 860px) {
+      .profile-layout { grid-template-columns: 1fr; }
       .shell { grid-template-columns: 1fr; }
       .sidebar { height: auto; position: static; padding: 14px; border-right: 0; border-bottom: 1px solid var(--border); }
       .nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
@@ -1194,16 +1372,23 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
           </button>
           <button class="nav-btn" data-view="cloud"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-cloud"/></svg> <span data-i18n="nav_cloud">Meus no Site</span></span></button>
           <a class="nav-btn" href="/explorar"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-globe"/></svg> <span data-i18n="nav_community">Comunidade</span></span><svg class="ico ico-sm"><use href="#ci-external-link"/></svg></a>
-          <button class="nav-btn" data-view="account"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-user-01"/></svg> <span data-i18n="nav_account">Conta &amp; Servidor</span></span></button>
+          <button class="nav-btn" data-view="profile"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-user-01"/></svg> <span data-i18n="nav_profile">Meu Perfil</span></span></button>
+          <button class="nav-btn" data-view="account"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-lock"/></svg> <span data-i18n="nav_account">Conta &amp; Servidor</span></span></button>
         </nav>
       </div>
       <div class="sb-foot">
+        <button id="sb-user-chip" type="button" class="sb-user-chip">
+          <span id="sb-avatar" class="avatar avatar-sm">?</span>
+          <span class="sb-user-meta">
+            <span id="sb-user-name" class="sb-user-name" style="display:block;">Visitante</span>
+            <span id="auth-summary" class="sb-user-sub" style="display:block;">Modo offline / local</span>
+          </span>
+        </button>
         <div class="conn-card">
           <div style="display:flex;align-items:center;gap:7px;font-weight:700;color:var(--text);">
             <span class="badge-dot" id="health-dot"></span>
             <span id="health-text">Verificando...</span>
           </div>
-          <div id="auth-summary" style="color:var(--muted);margin-top:4px;">Modo offline / local</div>
         </div>
         <button id="install-btn" class="btn btn-ghost hidden" style="width:100%;">Instalar PWA</button>
       </div>
@@ -1328,6 +1513,82 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
         <div id="cloud-list" class="library-grid"></div>
       </section>
 
+      <!-- VIEW: MEU PERFIL (PERSONALIZAR CONTA) -->
+      <section id="view-profile" class="hidden">
+        <div class="page-head">
+          <div>
+            <h1><span data-i18n="prof_h1" style="color:var(--text);">Personalizar</span> <span data-i18n="prof_h2">perfil</span></h1>
+            <p data-i18n="prof_sub">Personalize sua foto, nome, bio e site exibidos na comunidade BugBrief.</p>
+          </div>
+        </div>
+
+        <div id="profile-logged-out" class="card" style="max-width:520px;">
+          <p style="margin:0 0 14px;color:var(--text-soft);font-size:14px;" data-i18n="prof_login_needed">
+            Entre ou crie uma conta para personalizar sua foto, nome, bio e site.
+          </p>
+          <button id="prof-go-login" type="button" class="btn btn-primary">
+            <svg class="ico ico-sm"><use href="#ci-lock"/></svg> <span data-i18n="prof_go_login">Ir para Login / Cadastro</span>
+          </button>
+        </div>
+
+        <div id="profile-logged-in" class="profile-layout hidden">
+          <!-- Cartão de pré-visualização ao vivo -->
+          <div class="card profile-preview">
+            <span id="preview-avatar" class="avatar avatar-lg">?</span>
+            <div id="preview-name" class="profile-preview-name">Seu nome</div>
+            <p id="preview-email" class="profile-preview-email"></p>
+            <p id="preview-bio" class="profile-preview-bio hidden"></p>
+            <a id="preview-site" class="profile-preview-site hidden" href="#" target="_blank" rel="noopener noreferrer">
+              <svg class="ico ico-sm"><use href="#ci-link-horizontal"/></svg>
+              <span id="preview-site-label"></span>
+            </a>
+          </div>
+
+          <!-- Formulário de personalização -->
+          <div class="card">
+            <div class="photo-row">
+              <span id="editor-avatar" class="avatar avatar-md">?</span>
+              <div style="flex:1;min-width:160px;">
+                <strong style="display:block;font-size:13.5px;color:var(--text);" data-i18n="prof_photo">Foto de perfil</strong>
+                <span style="font-size:12px;color:var(--muted);" data-i18n="prof_photo_hint">PNG, JPG, WebP ou GIF de até 2 MB</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <label class="btn btn-primary btn-sm" style="margin:0;">
+                  <svg class="ico ico-sm"><use href="#ci-camera"/></svg> <span data-i18n="prof_upload">Escolher foto</span>
+                  <input id="prof-avatar-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden" />
+                </label>
+                <button id="prof-avatar-remove" type="button" class="btn btn-danger btn-sm hidden">
+                  <svg class="ico ico-sm"><use href="#ci-trash-full"/></svg> <span data-i18n="prof_remove">Remover foto</span>
+                </button>
+              </div>
+            </div>
+
+            <form id="profile-form">
+              <div class="field">
+                <label class="label" for="prof-name" data-i18n="prof_display_name">Nome de exibição</label>
+                <input id="prof-name" type="text" maxlength="100" required data-i18n-ph="ph_name" placeholder="Seu nome" />
+              </div>
+              <div class="field">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                  <label class="label" for="prof-bio" style="margin:0;" data-i18n="prof_bio">Bio</label>
+                  <span id="prof-bio-count" style="font-size:11.5px;color:var(--muted);">0 / 400</span>
+                </div>
+                <textarea id="prof-bio" maxlength="400" data-i18n-ph="prof_bio_ph" placeholder="Conte um pouco sobre você, sua stack ou projeto..."></textarea>
+              </div>
+              <div class="field">
+                <label class="label" for="prof-website" data-i18n="prof_website">Site / Portfólio</label>
+                <input id="prof-website" type="url" maxlength="250" data-i18n-ph="prof_website_ph" placeholder="https://seusite.com" />
+              </div>
+              <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:8px;">
+                <button id="prof-save-btn" type="submit" class="btn btn-primary">
+                  <svg class="ico ico-sm"><use href="#ci-check-big"/></svg> <span data-i18n="prof_save">Salvar perfil</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
       <!-- VIEW: CONTA & SERVIDOR -->
       <section id="view-account" class="hidden">
         <div class="page-head">
@@ -1336,34 +1597,84 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
             <p data-i18n="acc_sub">Necessária para enviar vídeos ao Neon e comentar nos bugs da comunidade.</p>
           </div>
         </div>
-        <div class="card" style="max-width:520px;">
-          <div id="logged-out-box">
-            <div class="field">
-              <label class="label" for="auth-name" data-i18n="lbl_name">Nome (para criar conta)</label>
-              <input id="auth-name" type="text" data-i18n-ph="ph_name" placeholder="Seu nome" />
+        <div style="display:flex;flex-direction:column;gap:16px;max-width:540px;">
+          <div class="card">
+            <div id="logged-out-box">
+              <div class="auth-tabs" role="tablist">
+                <button id="tab-login" type="button" class="auth-tab active" data-i18n="auth_tab_login">Entrar</button>
+                <button id="tab-register" type="button" class="auth-tab" data-i18n="auth_tab_register">Criar conta</button>
+              </div>
+              <form id="auth-form">
+                <div id="auth-name-field" class="field hidden">
+                  <label class="label" for="auth-name" data-i18n="lbl_name">Nome (para criar conta)</label>
+                  <input id="auth-name" type="text" maxlength="100" autocomplete="name" data-i18n-ph="ph_name" placeholder="Seu nome" />
+                </div>
+                <div class="field">
+                  <label class="label" for="auth-email" data-i18n="lbl_email">E-mail</label>
+                  <input id="auth-email" type="email" autocomplete="email" required placeholder="voce@empresa.com" />
+                </div>
+                <div class="field">
+                  <label class="label" for="auth-pass" data-i18n="lbl_pass">Senha (mín. 8 caracteres)</label>
+                  <div class="pw-wrap">
+                    <input id="auth-pass" type="password" autocomplete="current-password" minlength="8" maxlength="128" required placeholder="••••••••" />
+                    <button id="toggle-auth-pass" type="button" class="pw-toggle">Ver</button>
+                  </div>
+                  <div id="pw-strength-wrap" class="hidden">
+                    <div class="pw-meter"><span id="pw-strength-bar"></span></div>
+                    <div id="pw-strength-text" class="pw-hint"></div>
+                  </div>
+                </div>
+                <div id="auth-confirm-field" class="field hidden">
+                  <label class="label" for="auth-pass-confirm" data-i18n="lbl_pass_confirm">Confirmar senha</label>
+                  <input id="auth-pass-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" placeholder="••••••••" />
+                </div>
+                <button id="auth-submit-btn" type="submit" class="btn btn-primary" style="width:100%;" data-i18n="btn_login">Entrar</button>
+              </form>
             </div>
-            <div class="field">
-              <label class="label" for="auth-email" data-i18n="lbl_email">E-mail</label>
-              <input id="auth-email" type="email" placeholder="voce@empresa.com" />
+
+            <div id="logged-in-box" class="hidden">
+              <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+                <span id="acc-avatar" class="avatar avatar-md">?</span>
+                <div style="min-width:0;flex:1;">
+                  <span class="badge" style="margin-bottom:4px;"><span class="badge-dot"></span>Conectado</span>
+                  <div id="logged-name" style="font-size:15.5px;font-weight:800;color:var(--text);"></div>
+                  <div id="logged-email" style="font-size:13px;color:var(--muted);word-break:break-all;"></div>
+                </div>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="btn-open-profile" type="button" class="btn btn-primary btn-sm">
+                  <svg class="ico ico-sm"><use href="#ci-user-01"/></svg> <span data-i18n="nav_profile">Meu Perfil</span>
+                </button>
+                <button id="btn-logout-all" type="button" class="btn btn-ghost btn-sm" data-i18n="btn_logout_all">Encerrar todas as sessões</button>
+                <button id="btn-logout" type="button" class="btn btn-danger btn-sm" data-i18n="btn_logout">Sair da conta</button>
+              </div>
             </div>
-            <div class="field">
-              <label class="label" for="auth-pass" data-i18n="lbl_pass">Senha (mín. 8 caracteres)</label>
-              <input id="auth-pass" type="password" placeholder="••••••••" />
-            </div>
-            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
-              <button id="btn-login" type="button" class="btn btn-primary" data-i18n="btn_login">Entrar</button>
-              <button id="btn-register" type="button" class="btn btn-ghost" data-i18n="btn_register">Criar conta</button>
+
+            <div id="android-server-card" class="hidden" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+              <button id="android-cfg-btn-2" type="button" class="btn btn-ghost" data-i18n="btn_change_srv">Alterar endereço do servidor</button>
             </div>
           </div>
 
-          <div id="logged-in-box" class="hidden">
-            <span class="badge" style="margin-bottom:12px;"><span class="badge-dot"></span>Conectado</span>
-            <p id="logged-email" style="font-size:15px;font-weight:700;margin:0 0 16px;"></p>
-            <button id="btn-logout" type="button" class="btn btn-danger" data-i18n="btn_logout">Sair da conta</button>
-          </div>
-
-          <div id="android-server-card" class="hidden" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
-            <button id="android-cfg-btn-2" type="button" class="btn btn-ghost" data-i18n="btn_change_srv">Alterar endereço do servidor</button>
+          <div id="security-password-card" class="card hidden">
+            <h3 style="margin:0 0 12px;font-size:0.98rem;color:var(--green);display:flex;align-items:center;gap:8px;">
+              <svg class="ico ico-sm"><use href="#ci-shield-check"/></svg>
+              <span data-i18n="sec_title">Segurança da conta</span>
+            </h3>
+            <form id="change-password-form">
+              <div class="field">
+                <label class="label" for="curr-pass" data-i18n="lbl_curr_pass">Senha atual</label>
+                <input id="curr-pass" type="password" autocomplete="current-password" required placeholder="••••••••" />
+              </div>
+              <div class="field">
+                <label class="label" for="new-pass" data-i18n="lbl_new_pass">Nova senha (mín. 8 caracteres)</label>
+                <input id="new-pass" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="••••••••" />
+              </div>
+              <div class="field">
+                <label class="label" for="new-pass-confirm" data-i18n="lbl_pass_confirm">Confirmar senha</label>
+                <input id="new-pass-confirm" type="password" autocomplete="new-password" minlength="8" maxlength="128" required placeholder="••••••••" />
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm" data-i18n="btn_change_pass">Atualizar senha</button>
+            </form>
           </div>
         </div>
       </section>
@@ -1406,13 +1717,19 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
     const navButtons = document.querySelectorAll(".nav-btn[data-view]");
     function switchView(name) {
       navButtons.forEach((b) => b.classList.toggle("active", b.dataset.view === name));
-      ["new", "local", "cloud", "account"].forEach((v) => {
+      ["new", "local", "cloud", "profile", "account"].forEach((v) => {
         document.getElementById("view-" + v).classList.toggle("hidden", v !== name);
       });
       if (name === "local") renderLocalList();
       if (name === "cloud") renderCloudList();
+      if (name === "profile") syncProfileFromServer();
     }
     navButtons.forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+    document.getElementById("sb-user-chip").addEventListener("click", () => {
+      switchView(localStorage.getItem("bugbrief_token") ? "profile" : "account");
+    });
+    document.getElementById("prof-go-login").addEventListener("click", () => switchView("account"));
+    document.getElementById("btn-open-profile").addEventListener("click", () => switchView("profile"));
 
     fetch("/health").then((r) => r.json()).then((d) => {
       document.getElementById("health-text").textContent = d.database === "neon-postgres" ? "Neon conectado" : "Online (local)";
@@ -1593,37 +1910,328 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
       setTimeout(() => { location.href = relUrl; }, 900);
     });
 
-    // Auth
+    // Auth & Profile Management
+    let authMode = "login";
+    let currentProfile = null;
+    try {
+      const saved = localStorage.getItem("bugbrief_profile");
+      if (saved) currentProfile = JSON.parse(saved);
+    } catch {}
+
+    function renderAvatarInto(el, avatarUrl, fallbackText) {
+      if (!el) return;
+      el.textContent = "";
+      if (avatarUrl && String(avatarUrl).startsWith("/api/users/")) {
+        const img = document.createElement("img");
+        img.src = avatarUrl;
+        img.alt = fallbackText || "Avatar";
+        el.appendChild(img);
+      } else {
+        const ch = (fallbackText || "?").trim().charAt(0).toUpperCase() || "?";
+        el.textContent = ch;
+      }
+    }
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      const isReg = mode === "register";
+      document.getElementById("tab-login").classList.toggle("active", !isReg);
+      document.getElementById("tab-register").classList.toggle("active", isReg);
+      document.getElementById("auth-name-field").classList.toggle("hidden", !isReg);
+      document.getElementById("auth-confirm-field").classList.toggle("hidden", !isReg);
+      document.getElementById("pw-strength-wrap").classList.toggle("hidden", !isReg);
+      document.getElementById("auth-name").required = isReg;
+      document.getElementById("auth-pass-confirm").required = isReg;
+      document.getElementById("auth-pass").setAttribute("autocomplete", isReg ? "new-password" : "current-password");
+      const subBtn = document.getElementById("auth-submit-btn");
+      subBtn.setAttribute("data-i18n", isReg ? "btn_register" : "btn_login");
+      subBtn.textContent = window.bbT ? window.bbT(isReg ? "btn_register" : "btn_login") : (isReg ? "Criar conta" : "Entrar");
+    }
+    document.getElementById("tab-login").addEventListener("click", () => setAuthMode("login"));
+    document.getElementById("tab-register").addEventListener("click", () => setAuthMode("register"));
+
+    document.getElementById("toggle-auth-pass").addEventListener("click", () => {
+      const inp = document.getElementById("auth-pass");
+      const btn = document.getElementById("toggle-auth-pass");
+      const show = inp.type === "password";
+      inp.type = show ? "text" : "password";
+      btn.textContent = show ? "Ocultar" : "Ver";
+    });
+
+    document.getElementById("auth-pass").addEventListener("input", (e) => {
+      const val = e.target.value || "";
+      let score = 0;
+      if (val.length >= 8) score++;
+      if (val.length >= 12) score++;
+      if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
+      if (/[0-9]/.test(val)) score++;
+      if (/[^A-Za-z0-9]/.test(val)) score++;
+      const bar = document.getElementById("pw-strength-bar");
+      const txt = document.getElementById("pw-strength-text");
+      const pct = Math.min(100, score * 20);
+      bar.style.width = pct + "%";
+      if (score <= 2) { bar.style.background = "#ff5a5f"; txt.textContent = "Senha fraca (use letras, números e símbolos)"; }
+      else if (score <= 3) { bar.style.background = "#f5b841"; txt.textContent = "Senha razoável"; }
+      else { bar.style.background = "#71fa4c"; txt.textContent = "Senha forte"; }
+    });
+
+    function saveLocalProfile(p) {
+      currentProfile = p;
+      if (p) {
+        localStorage.setItem("bugbrief_profile", JSON.stringify(p));
+        if (p.email) localStorage.setItem("bugbrief_email", p.email);
+      } else {
+        localStorage.removeItem("bugbrief_profile");
+        localStorage.removeItem("bugbrief_email");
+      }
+    }
+
+    function updateProfilePreview(name, email, bio, website, avatarUrl) {
+      const safeName = (name || "").trim() || email || "Usuário";
+      renderAvatarInto(document.getElementById("preview-avatar"), avatarUrl, safeName);
+      renderAvatarInto(document.getElementById("editor-avatar"), avatarUrl, safeName);
+      renderAvatarInto(document.getElementById("acc-avatar"), avatarUrl, safeName);
+      renderAvatarInto(document.getElementById("sb-avatar"), avatarUrl, safeName);
+
+      document.getElementById("preview-name").textContent = safeName;
+      document.getElementById("preview-email").textContent = email || "";
+      document.getElementById("prof-avatar-remove").classList.toggle("hidden", !avatarUrl);
+
+      const bioEl = document.getElementById("preview-bio");
+      const cleanBio = (bio || "").trim();
+      bioEl.textContent = cleanBio;
+      bioEl.classList.toggle("hidden", !cleanBio);
+
+      const siteEl = document.getElementById("preview-site");
+      const siteLbl = document.getElementById("preview-site-label");
+      const cleanSite = (website || "").trim();
+      if (cleanSite && (cleanSite.startsWith("https://") || cleanSite.startsWith("http://"))) {
+        siteEl.href = cleanSite;
+        try { siteLbl.textContent = new URL(cleanSite).hostname.replace(/^www\./, ""); }
+        catch { siteLbl.textContent = cleanSite; }
+        siteEl.classList.remove("hidden");
+      } else {
+        siteEl.classList.add("hidden");
+      }
+    }
+
+    function populateProfileForm(p) {
+      if (!p) return;
+      document.getElementById("prof-name").value = p.name || "";
+      document.getElementById("prof-bio").value = p.bio || "";
+      document.getElementById("prof-website").value = p.website || "";
+      document.getElementById("prof-bio-count").textContent = `${(p.bio || "").length} / 400`;
+      updateProfilePreview(p.name, p.email, p.bio, p.website, p.avatar_url);
+    }
+
     function refreshAuthUI() {
-      const email = localStorage.getItem("bugbrief_email");
       const hasToken = !!localStorage.getItem("bugbrief_token");
+      const email = (currentProfile && currentProfile.email) || localStorage.getItem("bugbrief_email") || "";
+      const name = (currentProfile && currentProfile.name) || email || "Visitante";
+      const avatarUrl = (currentProfile && currentProfile.avatar_url) || null;
+
+      document.getElementById("sb-user-name").textContent = hasToken ? name : "Visitante";
       document.getElementById("auth-summary").textContent = hasToken ? email : "Modo offline / local";
+      renderAvatarInto(document.getElementById("sb-avatar"), hasToken ? avatarUrl : null, hasToken ? name : "?");
+
       document.getElementById("logged-out-box").classList.toggle("hidden", hasToken);
       document.getElementById("logged-in-box").classList.toggle("hidden", !hasToken);
-      if (hasToken) document.getElementById("logged-email").textContent = email;
+      document.getElementById("security-password-card").classList.toggle("hidden", !hasToken);
+      document.getElementById("profile-logged-out").classList.toggle("hidden", hasToken);
+      document.getElementById("profile-logged-in").classList.toggle("hidden", !hasToken);
+
+      if (hasToken) {
+        document.getElementById("logged-name").textContent = name;
+        document.getElementById("logged-email").textContent = email;
+        populateProfileForm(currentProfile || { name, email, bio: "", website: "", avatar_url: null });
+      }
     }
-    async function doAuth(endpoint) {
+
+    async function syncProfileFromServer() {
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) { refreshAuthUI(); return; }
+      try {
+        const res = await fetch("/api/account/me", { headers: { Authorization: "Bearer " + token } });
+        if (res.status === 401) {
+          localStorage.removeItem("bugbrief_token");
+          saveLocalProfile(null);
+          refreshAuthUI();
+          return;
+        }
+        if (res.ok) {
+          const data = await res.json();
+          saveLocalProfile(data);
+          refreshAuthUI();
+        }
+      } catch {}
+    }
+
+    document.getElementById("auth-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = document.getElementById("auth-email").value.trim();
+      const password = document.getElementById("auth-pass").value;
+      const name = document.getElementById("auth-name").value.trim();
+
+      if (authMode === "register") {
+        const confirmPw = document.getElementById("auth-pass-confirm").value;
+        if (password !== confirmPw) {
+          toast("As senhas não coincidem.", true);
+          return;
+        }
+        if (!name) {
+          toast("Informe seu nome para criar a conta.", true);
+          return;
+        }
+      }
+
+      const endpoint = authMode === "register" ? "/api/auth/register" : "/api/auth/login";
+      const payload = authMode === "register" ? { name, email, password } : { email, password };
+
       const res = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: document.getElementById("auth-name").value.trim(),
-          email: document.getElementById("auth-email").value.trim(),
-          password: document.getElementById("auth-pass").value,
-        }),
+        body: JSON.stringify(payload),
       });
       const data = await res.json();
       if (!res.ok) { toast(data.error || "Falha de autenticação", true); return; }
+
       localStorage.setItem("bugbrief_token", data.token);
-      localStorage.setItem("bugbrief_email", data.email);
+      saveLocalProfile({
+        user_id: data.user_id,
+        email: data.email,
+        name: data.name,
+        bio: data.bio || "",
+        website: data.website || "",
+        avatar_url: data.avatar_url || null,
+      });
+      document.getElementById("auth-pass").value = "";
+      document.getElementById("auth-pass-confirm").value = "";
       refreshAuthUI();
-      toast("Conectado com sucesso!");
-    }
-    document.getElementById("btn-login").addEventListener("click", () => doAuth("/api/auth/login"));
-    document.getElementById("btn-register").addEventListener("click", () => doAuth("/api/auth/register"));
+      toast(authMode === "register" ? "Conta criada! Personalize seu perfil." : "Login realizado com sucesso!");
+      if (authMode === "register") switchView("profile");
+    });
+
     document.getElementById("btn-logout").addEventListener("click", () => {
-      localStorage.removeItem("bugbrief_token"); localStorage.removeItem("bugbrief_email");
-      refreshAuthUI(); toast("Você saiu da conta.");
+      localStorage.removeItem("bugbrief_token");
+      saveLocalProfile(null);
+      refreshAuthUI();
+      toast("Você saiu da conta.");
+    });
+
+    document.getElementById("btn-logout-all").addEventListener("click", async () => {
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) return;
+      const res = await fetch("/api/auth/logout-all", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+      });
+      localStorage.removeItem("bugbrief_token");
+      saveLocalProfile(null);
+      refreshAuthUI();
+      toast(res.ok ? "Todas as sessões foram revogadas com segurança." : "Sessão encerrada localmente.");
+    });
+
+    document.getElementById("change-password-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) return;
+      const current_password = document.getElementById("curr-pass").value;
+      const new_password = document.getElementById("new-pass").value;
+      const confirm_new = document.getElementById("new-pass-confirm").value;
+      if (new_password !== confirm_new) {
+        toast("A confirmação da nova senha não coincide.", true);
+        return;
+      }
+      const res = await fetch("/api/auth/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ current_password, new_password }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || "Erro ao alterar senha.", true); return; }
+      if (data.token) localStorage.setItem("bugbrief_token", data.token);
+      document.getElementById("curr-pass").value = "";
+      document.getElementById("new-pass").value = "";
+      document.getElementById("new-pass-confirm").value = "";
+      toast("Senha atualizada! Sessões antigas foram revogadas.");
+    });
+
+    // Live profile preview & saving
+    ["prof-name", "prof-bio", "prof-website"].forEach((id) => {
+      document.getElementById(id).addEventListener("input", () => {
+        const bioVal = document.getElementById("prof-bio").value;
+        document.getElementById("prof-bio-count").textContent = `${bioVal.length} / 400`;
+        updateProfilePreview(
+          document.getElementById("prof-name").value,
+          (currentProfile && currentProfile.email) || "",
+          bioVal,
+          document.getElementById("prof-website").value,
+          (currentProfile && currentProfile.avatar_url) || null
+        );
+      });
+    });
+
+    document.getElementById("profile-form").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) { switchView("account"); return; }
+      const name = document.getElementById("prof-name").value.trim();
+      const bio = document.getElementById("prof-bio").value.trim();
+      const website = document.getElementById("prof-website").value.trim();
+      const res = await fetch("/api/account/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ name, bio, website }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || "Erro ao salvar perfil.", true); return; }
+      saveLocalProfile(data);
+      refreshAuthUI();
+      toast("Perfil atualizado com sucesso!");
+    });
+
+    document.getElementById("prof-avatar-input").addEventListener("change", async (e) => {
+      const file = e.target.files[0];
+      e.target.value = "";
+      if (!file) return;
+      if (file.size > 2 * 1024 * 1024) {
+        toast("A imagem deve ter no máximo 2 MB.", true);
+        return;
+      }
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) return;
+      const form = new FormData();
+      form.append("file", file, file.name);
+      toast("Enviando foto de perfil...");
+      const res = await fetch("/api/account/avatar", {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: form,
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || "Falha ao enviar foto.", true); return; }
+      if (currentProfile) {
+        currentProfile.avatar_url = data.avatar_url;
+        saveLocalProfile(currentProfile);
+      }
+      refreshAuthUI();
+      toast("Foto de perfil atualizada!");
+    });
+
+    document.getElementById("prof-avatar-remove").addEventListener("click", async () => {
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) return;
+      const res = await fetch("/api/account/avatar", {
+        method: "DELETE",
+        headers: { Authorization: "Bearer " + token },
+      });
+      if (!res.ok) { toast("Erro ao remover foto.", true); return; }
+      if (currentProfile) {
+        currentProfile.avatar_url = null;
+        saveLocalProfile(currentProfile);
+      }
+      refreshAuthUI();
+      toast("Foto de perfil removida.");
     });
 
     async function renderCloudList() {
@@ -1705,6 +2313,7 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
     }
 
     refreshAuthUI();
+    syncProfileFromServer();
     renderLocalList();
   </script>
   __I18N_SCRIPT__

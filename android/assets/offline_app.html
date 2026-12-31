@@ -998,8 +998,12 @@
       const autoBtn = document.createElement("button");
       autoBtn.type = "button";
       autoBtn.className = "lang-auto" + (pref === "auto" ? " active" : "");
-      autoBtn.innerHTML = '<span>' + window.bbT("auto_label") + ' (' + country + ')</span>' +
-        (pref === "auto" ? '<svg viewBox="0 0 24 24" width="14" height="14"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 12l4.95 4.95L19.557 6.343"/></svg>' : '');
+      const autoLbl = document.createElement("span");
+      autoLbl.textContent = window.bbT("auto_label") + " (" + country + ")";
+      autoBtn.appendChild(autoLbl);
+      if (pref === "auto") {
+        autoBtn.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24" width="14" height="14"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 12l4.95 4.95L19.557 6.343"/></svg>');
+      }
       autoBtn.addEventListener("click", () => {
         localStorage.setItem("bugbrief_lang", "auto");
         menu.classList.add("hidden");

@@ -5,6 +5,7 @@ use uuid::Uuid;
 pub struct Requester {
     pub user_id: Uuid,
     pub email: String,
+    pub token_version: i32,
 }
 
 /// Pure authorization policy shared across JSON API, video streaming, and web viewer.
@@ -77,7 +78,8 @@ mod tests {
             "tok123",
             Some(&Requester {
                 user_id: owner,
-                email: "owner@empresa.com".into()
+                email: "owner@empresa.com".into(),
+                token_version: 1,
             }),
             Some("tok123")
         ));
@@ -110,7 +112,8 @@ mod tests {
             "tok123",
             Some(&Requester {
                 user_id: other,
-                email: "intruso@externo.com".into()
+                email: "intruso@externo.com".into(),
+                token_version: 1,
             }),
             None
         ));
@@ -123,7 +126,8 @@ mod tests {
             "tok123",
             Some(&Requester {
                 user_id: other,
-                email: "QA@EMPRESA.COM".into()
+                email: "QA@EMPRESA.COM".into(),
+                token_version: 1,
             }),
             None
         ));
@@ -136,7 +140,8 @@ mod tests {
             "tok123",
             Some(&Requester {
                 user_id: owner,
-                email: "owner@empresa.com".into()
+                email: "owner@empresa.com".into(),
+                token_version: 1,
             }),
             None
         ));

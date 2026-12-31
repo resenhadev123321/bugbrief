@@ -1,6 +1,6 @@
 use crate::access::{can_view_report, Requester};
 use crate::auth::{
-    extract_bearer_requester, generate_share_token, hash_password, sign_token,
+    extract_bearer_requester, generate_share_token, hash_password, sign_token_with_version,
     verify_dummy_password, verify_password, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS,
 };
 use crate::storage::{parse_byte_range, LocalMediaStorage};
@@ -14,7 +14,7 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     middleware::{self, Next},
     response::{Html, IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use bugbrief_core::{redact_session, redact_text, render_markdown, BugSession, Visibility};
@@ -40,6 +40,9 @@ const SAFE_INLINE_MEDIA_MIMES: &[&str] = &[
 const AUTH_RATE_WINDOW: Duration = Duration::from_secs(60);
 const AUTH_MAX_ATTEMPTS_PER_WINDOW: usize = 10;
 const JSON_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for JSON endpoints
+const MAX_AVATAR_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for profile avatar photo
+const MAX_BIO_CHARS: usize = 400;
+const MAX_WEBSITE_CHARS: usize = 250;
 
 #[derive(Default)]
 pub struct AuthRateLimiter {
@@ -116,6 +119,35 @@ struct AuthResponse {
     user_id: Uuid,
     email: String,
     name: String,
+    bio: String,
+    website: String,
+    avatar_url: Option<String>,
+}
+
+#[derive(Serialize)]
+struct UserProfileResponse {
+    user_id: Uuid,
+    email: String,
+    name: String,
+    bio: String,
+    website: String,
+    avatar_url: Option<String>,
+    created_at: String,
+}
+
+#[derive(Deserialize)]
+struct UpdateProfileRequest {
+    name: String,
+    #[serde(default)]
+    bio: String,
+    #[serde(default)]
+    website: String,
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordRequest {
+    current_password: String,
+    new_password: String,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +197,9 @@ struct CommentResponse {
     report_id: Uuid,
     author_id: Uuid,
     author_name: String,
+    author_avatar_url: Option<String>,
+    author_website: String,
+    author_bio: String,
     body: String,
     video_timestamp_sec: Option<i32>,
     is_solution: bool,
@@ -217,7 +252,14 @@ fn build_cors_layer(public_base_url: &str) -> CorsLayer {
                 || norm.starts_with("http://127.0.0.1:")
                 || norm.starts_with("http://localhost:")
         }))
-        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::PATCH,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
         .allow_headers([
             header::AUTHORIZATION,
             header::CONTENT_TYPE,
@@ -294,6 +336,100 @@ pub fn sanitize_disposition_filename(filename: &str) -> String {
     }
 }
 
+/// Verifies actual raster image magic bytes so attackers cannot upload SVG/HTML/JS disguised as `.png`/`.jpg`.
+/// Returns `(canonical_mime, safe_ext)` strictly derived from file signature.
+pub fn detect_safe_avatar_image(bytes: &[u8]) -> Option<(&'static str, &'static str)> {
+    if bytes.len() >= 8 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        return Some(("image/png", "png"));
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some(("image/jpeg", "jpg"));
+    }
+    if bytes.len() >= 6 && (&bytes[0..6] == b"GIF87a" || &bytes[0..6] == b"GIF89a") {
+        return Some(("image/gif", "gif"));
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some(("image/webp", "webp"));
+    }
+    None
+}
+
+/// Validates and normalizes user display name (1..=100 chars, no control characters).
+pub fn sanitize_profile_name(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let count = clean.chars().count();
+    if count == 0 || count > 100 {
+        return Err("Informe um nome válido entre 1 e 100 caracteres.".to_string());
+    }
+    Ok(clean)
+}
+
+/// Sanitizes profile bio (max 400 chars, keeps newlines, strips control chars, applies automatic secret redaction).
+pub fn sanitize_profile_bio(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .trim()
+        .chars()
+        .filter(|&c| c == '\n' || !c.is_control())
+        .collect();
+    if clean.chars().count() > MAX_BIO_CHARS {
+        return Err(format!("A bio excede o limite de {MAX_BIO_CHARS} caracteres."));
+    }
+    Ok(redact_text(&clean))
+}
+
+/// Validates a user website URL: allows empty string or strictly `https://` / `http://` with valid host,
+/// rejecting `javascript:`, `data:`, `vbscript:`, embedded credentials, whitespace, and control characters.
+pub fn sanitize_website_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.chars().count() > MAX_WEBSITE_CHARS {
+        return Err(format!("O site excede o limite de {MAX_WEBSITE_CHARS} caracteres."));
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("O endereço do site não pode conter espaços ou caracteres inválidos.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (scheme, rest) = if lower.starts_with("https://") {
+        ("https://", &trimmed[8..])
+    } else if lower.starts_with("http://") {
+        ("http://", &trimmed[7..])
+    } else {
+        return Err("O site deve começar com https:// ou http://.".to_string());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return Err("Endereço de site inválido.".to_string());
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    if host.is_empty()
+        || !host.contains('.')
+        || host.starts_with('.')
+        || host.ends_with('.')
+        || !host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+    {
+        return Err("Informe um domínio válido para o site (ex.: https://seusite.com).".to_string());
+    }
+    Ok(format!("{scheme}{rest}"))
+}
+
+fn avatar_url_for(user_id: Uuid, avatar_storage_key: Option<&str>) -> Option<String> {
+    avatar_storage_key
+        .filter(|k| !k.trim().is_empty())
+        .map(|k| {
+            // Include filename hash token as cache-buster without leaking filesystem paths
+            let ver = k.rsplit('/').next().unwrap_or("v1").split('.').next().unwrap_or("v1");
+            format!("/api/users/{user_id}/avatar?v={ver}")
+        })
+}
+
 /// Escapes SQL `LIKE` wildcards (`\`, `%`, `_`) so user search terms match literally.
 pub fn escape_like_pattern(input: &str) -> String {
     let mut out = String::with_capacity(input.len() + 8);
@@ -314,6 +450,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/reports/:id/media", post(upload_media))
         .layer(DefaultBodyLimit::max(max_media_bytes));
 
+    let avatar_upload_router = Router::new()
+        .route("/api/account/avatar", post(upload_avatar))
+        .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 64 * 1024));
+
     let json_and_web_router = Router::new()
         // Health & installable PWA (PC + Mobile)
         .route("/health", get(health))
@@ -328,9 +468,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/r/:id", get(report_viewer_page))
         // Public search API (never exposes private or local reports)
         .route("/api/public/reports", get(list_public_reports))
-        // Auth API
+        // Public user avatar image endpoint
+        .route("/api/users/:id/avatar", get(serve_user_avatar))
+        // Auth & Account Profile API
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
+        .route("/api/auth/password", post(change_password))
+        .route("/api/auth/logout-all", post(logout_all))
+        .route("/api/account/me", get(get_my_profile))
+        .route("/api/account/profile", patch(update_my_profile).put(update_my_profile))
+        .route("/api/account/avatar", delete(delete_avatar))
         // Reports + Access Control + Community Comments API
         .route("/api/reports", post(create_report).get(list_my_reports))
         .route("/api/reports/:id", get(get_report))
@@ -351,6 +498,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT_BYTES));
 
     json_and_web_router
+        .merge(avatar_upload_router)
         .merge(media_upload_router)
         .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
@@ -415,25 +563,54 @@ fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
     (status, Json(serde_json::json!({ "error": msg.into() }))).into_response()
 }
 
-fn require_user(state: &AppState, headers: &HeaderMap) -> Result<Requester, Response> {
+async fn verify_active_requester(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
     let auth_header = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
-    extract_bearer_requester(&state.jwt_secret, auth_header)
-        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "Autenticação necessária (Bearer token)."))
+    let req = extract_bearer_requester(&state.jwt_secret, auth_header)?;
+    let db_ver: Option<i32> = sqlx::query_scalar("SELECT token_version FROM users WHERE id = $1")
+        .bind(req.user_id)
+        .fetch_optional(&state.pool)
+        .await
+        .ok()
+        .flatten();
+    if db_ver == Some(req.token_version) {
+        Some(req)
+    } else {
+        None
+    }
 }
 
-fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
-    let auth_header = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
-    extract_bearer_requester(&state.jwt_secret, auth_header)
+async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<Requester, Response> {
+    verify_active_requester(state, headers)
+        .await
+        .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "Sessão inválida ou expirada. Faça login novamente."))
 }
 
-fn client_rate_key(headers: &HeaderMap, email: &str) -> String {
-    let ip = headers
-        .get("x-forwarded-for")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|s| s.split(',').next())
-        .map(str::trim)
-        .unwrap_or("local");
-    format!("{ip}:{email}")
+async fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
+    verify_active_requester(state, headers).await
+}
+
+fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: &str, account_key: &str) -> bool {
+    // Always enforce a per-account bucket so rotating spoofed X-Forwarded-For headers cannot bypass rate limiting.
+    let acct_bucket = format!("{scope}:acct:{account_key}");
+    if !limiter.check_and_record(&acct_bucket) {
+        return false;
+    }
+    let trust_proxy = std::env::var("TRUST_PROXY")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE"));
+    let ip = if trust_proxy {
+        headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.split(',').next())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("direct")
+    } else {
+        "direct"
+    };
+    let ip_bucket = format!("{scope}:ip:{ip}:{account_key}");
+    limiter.check_and_record(&ip_bucket)
 }
 
 fn is_valid_email_shape(email: &str) -> bool {
@@ -452,20 +629,22 @@ async fn register(
     Json(req): Json<RegisterRequest>,
 ) -> Response {
     let email = req.email.trim().to_lowercase();
-    let name = req.name.trim().to_string();
 
-    if !state.auth_limiter.check_and_record(&client_rate_key(&headers, &email)) {
+    if !check_auth_rate_limit(&state.auth_limiter, &headers, "register", &email) {
         return json_error(
             StatusCode::TOO_MANY_REQUESTS,
             "Muitas tentativas de autenticação. Aguarde um minuto e tente novamente.",
         );
     }
 
+    let name = match sanitize_profile_name(&req.name) {
+        Ok(n) => n,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+
     if !is_valid_email_shape(&email)
         || req.password.chars().count() < MIN_PASSWORD_CHARS
         || req.password.len() > MAX_PASSWORD_BYTES
-        || name.is_empty()
-        || name.chars().count() > 100
     {
         return json_error(
             StatusCode::BAD_REQUEST,
@@ -480,7 +659,8 @@ async fn register(
     let user_id = Uuid::new_v4();
 
     let res = sqlx::query(
-        "INSERT INTO users (id, email, name, password_hash) VALUES ($1, $2, $3, $4)",
+        "INSERT INTO users (id, email, name, password_hash, bio, website, token_version)
+         VALUES ($1, $2, $3, $4, '', '', 1)",
     )
     .bind(user_id)
     .bind(&email)
@@ -497,7 +677,7 @@ async fn register(
         );
     }
 
-    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 7) {
+    let token = match sign_token_with_version(&state.jwt_secret, user_id, &email, 1, 60 * 60 * 24 * 7) {
         Ok(t) => t,
         Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
     };
@@ -509,6 +689,9 @@ async fn register(
             user_id,
             email,
             name,
+            bio: String::new(),
+            website: String::new(),
+            avatar_url: None,
         }),
     )
         .into_response()
@@ -521,7 +704,7 @@ async fn login(
 ) -> Response {
     let email = req.email.trim().to_lowercase();
 
-    if !state.auth_limiter.check_and_record(&client_rate_key(&headers, &email)) {
+    if !check_auth_rate_limit(&state.auth_limiter, &headers, "login", &email) {
         return json_error(
             StatusCode::TOO_MANY_REQUESTS,
             "Muitas tentativas de login. Aguarde um minuto e tente novamente.",
@@ -533,10 +716,13 @@ async fn login(
         return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
     }
 
-    let row = sqlx::query("SELECT id, name, password_hash FROM users WHERE email = $1")
-        .bind(&email)
-        .fetch_optional(&state.pool)
-        .await;
+    let row = sqlx::query(
+        "SELECT id, name, password_hash, bio, website, avatar_storage_key, token_version
+         FROM users WHERE email = $1",
+    )
+    .bind(&email)
+    .fetch_optional(&state.pool)
+    .await;
 
     let Ok(Some(row)) = row else {
         verify_dummy_password(&req.password);
@@ -546,12 +732,22 @@ async fn login(
     let user_id: Uuid = row.get("id");
     let name: String = row.get("name");
     let hash: String = row.get("password_hash");
+    let bio: String = row.get("bio");
+    let website: String = row.get("website");
+    let avatar_key: Option<String> = row.get("avatar_storage_key");
+    let token_version: i32 = row.get("token_version");
 
     if !verify_password(&req.password, &hash) {
         return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
     }
 
-    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 7) {
+    let token = match sign_token_with_version(
+        &state.jwt_secret,
+        user_id,
+        &email,
+        token_version,
+        60 * 60 * 24 * 7,
+    ) {
         Ok(t) => t,
         Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
     };
@@ -561,8 +757,367 @@ async fn login(
         user_id,
         email,
         name,
+        bio,
+        website,
+        avatar_url: avatar_url_for(user_id, avatar_key.as_deref()),
     })
     .into_response()
+}
+
+async fn get_my_profile(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    let row = sqlx::query(
+        "SELECT id, email, name, bio, website, avatar_storage_key, created_at
+         FROM users WHERE id = $1",
+    )
+    .bind(user.user_id)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let Ok(Some(row)) = row else {
+        return json_error(StatusCode::NOT_FOUND, "Conta não encontrada.");
+    };
+
+    let user_id: Uuid = row.get("id");
+    let avatar_key: Option<String> = row.get("avatar_storage_key");
+    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+
+    Json(UserProfileResponse {
+        user_id,
+        email: row.get("email"),
+        name: row.get("name"),
+        bio: row.get("bio"),
+        website: row.get("website"),
+        avatar_url: avatar_url_for(user_id, avatar_key.as_deref()),
+        created_at: created_at.to_rfc3339(),
+    })
+    .into_response()
+}
+
+async fn update_my_profile(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<UpdateProfileRequest>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    let name = match sanitize_profile_name(&req.name) {
+        Ok(n) => n,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+    let bio = match sanitize_profile_bio(&req.bio) {
+        Ok(b) => b,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+    let website = match sanitize_website_url(&req.website) {
+        Ok(w) => w,
+        Err(msg) => return json_error(StatusCode::BAD_REQUEST, msg),
+    };
+
+    let row = sqlx::query(
+        "UPDATE users
+         SET name = $1, bio = $2, website = $3, updated_at = NOW()
+         WHERE id = $4
+         RETURNING id, email, name, bio, website, avatar_storage_key, created_at",
+    )
+    .bind(&name)
+    .bind(&bio)
+    .bind(&website)
+    .bind(user.user_id)
+    .fetch_optional(&state.pool)
+    .await;
+
+    let Ok(Some(row)) = row else {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao atualizar perfil.");
+    };
+
+    // Keep cached author_name in existing comments in sync with the new display name.
+    let _ = sqlx::query("UPDATE report_comments SET author_name = $1 WHERE author_id = $2")
+        .bind(&name)
+        .bind(user.user_id)
+        .execute(&state.pool)
+        .await;
+
+    let user_id: Uuid = row.get("id");
+    let avatar_key: Option<String> = row.get("avatar_storage_key");
+    let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+
+    Json(UserProfileResponse {
+        user_id,
+        email: row.get("email"),
+        name: row.get("name"),
+        bio: row.get("bio"),
+        website: row.get("website"),
+        avatar_url: avatar_url_for(user_id, avatar_key.as_deref()),
+        created_at: created_at.to_rfc3339(),
+    })
+    .into_response()
+}
+
+async fn upload_avatar(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    while let Ok(Some(field)) = multipart.next_field().await {
+        let data = match field.bytes().await {
+            Ok(b) => b,
+            Err(_) => {
+                return json_error(
+                    StatusCode::BAD_REQUEST,
+                    "Falha ao ler imagem (tamanho máximo permitido: 2 MB).",
+                )
+            }
+        };
+
+        if data.is_empty() || data.len() > MAX_AVATAR_BYTES {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Envie uma imagem válida de até 2 MB (PNG, JPG, WebP ou GIF).",
+            );
+        }
+
+        // Strict magic-byte verification — blocks SVG/HTML/JS disguised as raster image.
+        let Some((safe_mime, safe_ext)) = detect_safe_avatar_image(&data) else {
+            return json_error(
+                StatusCode::BAD_REQUEST,
+                "Formato de imagem não suportado. Envie um arquivo PNG, JPG, WebP ou GIF real.",
+            );
+        };
+
+        let old_key: Option<String> =
+            sqlx::query_scalar("SELECT avatar_storage_key FROM users WHERE id = $1")
+                .bind(user.user_id)
+                .fetch_optional(&state.pool)
+                .await
+                .ok()
+                .flatten()
+                .flatten();
+
+        let asset_id = Uuid::new_v4();
+        let new_key = match state
+            .storage
+            .save_avatar(&user.user_id.to_string(), &asset_id.to_string(), safe_ext, &data)
+            .await
+        {
+            Ok(k) => k,
+            Err(e) => {
+                tracing::error!("Erro ao gravar avatar: {e}");
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao salvar foto de perfil.");
+            }
+        };
+
+        let update = sqlx::query(
+            "UPDATE users
+             SET avatar_storage_key = $1, avatar_mime_type = $2, updated_at = NOW()
+             WHERE id = $3",
+        )
+        .bind(&new_key)
+        .bind(safe_mime)
+        .bind(user.user_id)
+        .execute(&state.pool)
+        .await;
+
+        if let Err(err) = update {
+            tracing::error!("Erro ao registrar avatar no banco: {err}");
+            let _ = state.storage.delete(&new_key).await;
+            return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao salvar foto de perfil.");
+        }
+
+        if let Some(prev) = old_key {
+            let _ = state.storage.delete(&prev).await;
+        }
+
+        return Json(serde_json::json!({
+            "ok": true,
+            "avatar_url": avatar_url_for(user.user_id, Some(&new_key)),
+            "mime_type": safe_mime,
+        }))
+        .into_response();
+    }
+
+    json_error(StatusCode::BAD_REQUEST, "Nenhuma imagem enviada no formulário.")
+}
+
+async fn delete_avatar(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    let old_key: Option<String> =
+        sqlx::query_scalar("SELECT avatar_storage_key FROM users WHERE id = $1")
+            .bind(user.user_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten()
+            .flatten();
+
+    let _ = sqlx::query(
+        "UPDATE users
+         SET avatar_storage_key = NULL, avatar_mime_type = NULL, updated_at = NOW()
+         WHERE id = $1",
+    )
+    .bind(user.user_id)
+    .execute(&state.pool)
+    .await;
+
+    if let Some(prev) = old_key {
+        let _ = state.storage.delete(&prev).await;
+    }
+
+    Json(serde_json::json!({ "ok": true, "avatar_url": serde_json::Value::Null })).into_response()
+}
+
+async fn serve_user_avatar(
+    State(state): State<Arc<AppState>>,
+    Path(user_id): Path<Uuid>,
+) -> Response {
+    let row = sqlx::query("SELECT avatar_storage_key, avatar_mime_type FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(&state.pool)
+        .await;
+
+    let Ok(Some(row)) = row else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let key: Option<String> = row.get("avatar_storage_key");
+    let Some(storage_key) = key else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let Ok(bytes) = state.storage.read_all(&storage_key).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    let Some((safe_mime, safe_ext)) = detect_safe_avatar_image(&bytes) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, safe_mime)
+        .header(
+            header::CONTENT_DISPOSITION,
+            format!("inline; filename=\"avatar.{safe_ext}\""),
+        )
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; img-src 'self'; sandbox",
+        )
+        .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(header::CACHE_CONTROL, "public, max-age=300")
+        .body(Body::from(bytes))
+        .unwrap()
+}
+
+async fn change_password(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<ChangePasswordRequest>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    if !check_auth_rate_limit(&state.auth_limiter, &headers, "password", &user.email) {
+        return json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Muitas tentativas de alteração de senha. Aguarde um minuto.",
+        );
+    }
+
+    if req.new_password.chars().count() < MIN_PASSWORD_CHARS
+        || req.new_password.len() > MAX_PASSWORD_BYTES
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "A nova senha deve ter entre 8 e 128 caracteres.",
+        );
+    }
+
+    let row = sqlx::query("SELECT password_hash FROM users WHERE id = $1")
+        .bind(user.user_id)
+        .fetch_optional(&state.pool)
+        .await;
+
+    let Ok(Some(row)) = row else {
+        return json_error(StatusCode::NOT_FOUND, "Conta não encontrada.");
+    };
+    let current_hash: String = row.get("password_hash");
+    if !verify_password(&req.current_password, &current_hash) {
+        return json_error(StatusCode::UNAUTHORIZED, "Senha atual incorreta.");
+    }
+
+    let new_hash = match hash_password(&req.new_password) {
+        Ok(h) => h,
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
+    };
+
+    let updated_ver: Option<i32> = sqlx::query_scalar(
+        "UPDATE users
+         SET password_hash = $1, token_version = token_version + 1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING token_version",
+    )
+    .bind(&new_hash)
+    .bind(user.user_id)
+    .fetch_optional(&state.pool)
+    .await
+    .ok()
+    .flatten();
+
+    let Some(new_ver) = updated_ver else {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao atualizar senha.");
+    };
+
+    let fresh_token = match sign_token_with_version(
+        &state.jwt_secret,
+        user.user_id,
+        &user.email,
+        new_ver,
+        60 * 60 * 24 * 7,
+    ) {
+        Ok(t) => t,
+        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao renovar sessão."),
+    };
+
+    Json(serde_json::json!({
+        "ok": true,
+        "token": fresh_token,
+        "message": "Senha atualizada e sessões anteriores revogadas com sucesso."
+    }))
+    .into_response()
+}
+
+async fn logout_all(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    let _ = sqlx::query(
+        "UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1",
+    )
+    .bind(user.user_id)
+    .execute(&state.pool)
+    .await;
+
+    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 async fn create_report(
@@ -570,7 +1125,7 @@ async fn create_report(
     headers: HeaderMap,
     Json(req): Json<CreateReportRequest>,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -663,7 +1218,7 @@ async fn create_report(
 }
 
 async fn list_my_reports(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -782,17 +1337,23 @@ async fn list_comments(
     Path(report_id): Path<Uuid>,
     Query(query): Query<InviteQuery>,
 ) -> Response {
-    let requester = optional_user(&state, &headers);
+    let requester = optional_user(&state, &headers).await;
     let loaded = match load_and_authorize(&state, report_id, requester.as_ref(), query.invite.as_deref()).await {
         Ok(r) => r,
         Err(resp) => return resp,
     };
 
     let rows = sqlx::query(
-        "SELECT id, report_id, author_id, author_name, body, video_timestamp_sec, is_solution, created_at
-         FROM report_comments
-         WHERE report_id = $1
-         ORDER BY is_solution DESC, created_at ASC",
+        "SELECT c.id, c.report_id, c.author_id,
+                COALESCE(u.name, c.author_name) AS author_name,
+                COALESCE(u.bio, '') AS author_bio,
+                COALESCE(u.website, '') AS author_website,
+                u.avatar_storage_key AS author_avatar_key,
+                c.body, c.video_timestamp_sec, c.is_solution, c.created_at
+         FROM report_comments c
+         LEFT JOIN users u ON u.id = c.author_id
+         WHERE c.report_id = $1
+         ORDER BY c.is_solution DESC, c.created_at ASC",
     )
     .bind(report_id)
     .fetch_all(&state.pool)
@@ -809,12 +1370,16 @@ async fn list_comments(
         .into_iter()
         .map(|row| {
             let author_id: Uuid = row.get("author_id");
+            let author_avatar_key: Option<String> = row.get("author_avatar_key");
             let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
             CommentResponse {
                 id: row.get("id"),
                 report_id: row.get("report_id"),
                 author_id,
                 author_name: row.get("author_name"),
+                author_avatar_url: avatar_url_for(author_id, author_avatar_key.as_deref()),
+                author_website: row.get("author_website"),
+                author_bio: row.get("author_bio"),
                 body: row.get("body"),
                 video_timestamp_sec: row.get("video_timestamp_sec"),
                 is_solution: row.get("is_solution"),
@@ -835,7 +1400,7 @@ async fn create_comment(
     Query(query): Query<InviteQuery>,
     Json(req): Json<CreateCommentRequest>,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -857,13 +1422,25 @@ async fn create_comment(
     let clean_body = redact_text(trimmed);
     let ts_sec = req.video_timestamp_sec.filter(|&s| (0..=86_400).contains(&s));
 
-    let author_name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
+    let author_row = sqlx::query("SELECT name, bio, website, avatar_storage_key FROM users WHERE id = $1")
         .bind(user.user_id)
         .fetch_optional(&state.pool)
         .await
         .ok()
-        .flatten()
-        .unwrap_or_else(|| user.email.clone());
+        .flatten();
+
+    let (author_name, author_bio, author_website, author_avatar_url) = match author_row {
+        Some(r) => {
+            let key: Option<String> = r.get("avatar_storage_key");
+            (
+                r.get::<String, _>("name"),
+                r.get::<String, _>("bio"),
+                r.get::<String, _>("website"),
+                avatar_url_for(user.user_id, key.as_deref()),
+            )
+        }
+        None => (user.email.clone(), String::new(), String::new(), None),
+    };
 
     let comment_id = Uuid::new_v4();
     let res = sqlx::query(
@@ -894,6 +1471,9 @@ async fn create_comment(
             report_id,
             author_id: user.user_id,
             author_name,
+            author_avatar_url,
+            author_website,
+            author_bio,
             body: clean_body,
             video_timestamp_sec: ts_sec,
             is_solution: false,
@@ -910,7 +1490,7 @@ async fn toggle_comment_solution(
     headers: HeaderMap,
     Path((report_id, comment_id)): Path<(Uuid, Uuid)>,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -952,7 +1532,7 @@ async fn delete_comment(
     headers: HeaderMap,
     Path((report_id, comment_id)): Path<(Uuid, Uuid)>,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -996,7 +1576,7 @@ async fn get_report(
     Path(report_id): Path<Uuid>,
     Query(query): Query<InviteQuery>,
 ) -> Response {
-    let requester = optional_user(&state, &headers);
+    let requester = optional_user(&state, &headers).await;
     let loaded = match load_and_authorize(&state, report_id, requester.as_ref(), query.invite.as_deref()).await {
         Ok(r) => r,
         Err(resp) => return resp,
@@ -1063,7 +1643,7 @@ async fn update_report_access(
     Path(report_id): Path<Uuid>,
     Json(req): Json<UpdateAccessRequest>,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -1135,7 +1715,7 @@ async fn upload_media(
     Path(report_id): Path<Uuid>,
     mut multipart: Multipart,
 ) -> Response {
-    let user = match require_user(&state, &headers) {
+    let user = match require_user(&state, &headers).await {
         Ok(u) => u,
         Err(resp) => return resp,
     };
@@ -1227,7 +1807,7 @@ async fn stream_media(
     Path((report_id, asset_id)): Path<(Uuid, Uuid)>,
     Query(query): Query<InviteQuery>,
 ) -> Response {
-    let requester = optional_user(&state, &headers);
+    let requester = optional_user(&state, &headers).await;
     if let Err(resp) = load_and_authorize(&state, report_id, requester.as_ref(), query.invite.as_deref()).await {
         return resp;
     }
@@ -1423,5 +2003,64 @@ mod tests {
         }
         assert!(!limiter.check_and_record("127.0.0.1:user@test.com"));
         assert!(limiter.check_and_record("127.0.0.1:other@test.com"));
+    }
+
+    #[test]
+    fn avatar_magic_bytes_block_svg_html_and_spoofed_files() {
+        assert_eq!(
+            detect_safe_avatar_image(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"),
+            Some(("image/png", "png"))
+        );
+        assert_eq!(
+            detect_safe_avatar_image(&[0xFF, 0xD8, 0xFF, 0xE0, 0x00]),
+            Some(("image/jpeg", "jpg"))
+        );
+        assert_eq!(
+            detect_safe_avatar_image(b"GIF89a\x01\x00"),
+            Some(("image/gif", "gif"))
+        );
+        assert_eq!(
+            detect_safe_avatar_image(b"RIFF\x10\x00\x00\x00WEBP"),
+            Some(("image/webp", "webp"))
+        );
+        // Must reject SVG XSS, HTML scripts, and polyglot headers
+        assert_eq!(detect_safe_avatar_image(b"<svg onload=alert(1)>"), None);
+        assert_eq!(detect_safe_avatar_image(b"<!doctype html><script>alert(1)</script>"), None);
+        assert_eq!(detect_safe_avatar_image(b"#!/bin/sh\nrm -rf /"), None);
+    }
+
+    #[test]
+    fn website_and_profile_sanitizers_block_xss_and_redact_secrets() {
+        assert_eq!(sanitize_website_url("").unwrap(), "");
+        assert_eq!(
+            sanitize_website_url("https://bugbrief.pages.dev/sobre").unwrap(),
+            "https://bugbrief.pages.dev/sobre"
+        );
+        assert!(sanitize_website_url("javascript:alert(1)").is_err());
+        assert!(sanitize_website_url("data:text/html,<script>alert(1)</script>").is_err());
+        assert!(sanitize_website_url("https://user:pass@evil.com").is_err());
+        assert!(sanitize_website_url("ftp://files.exemplo.com").is_err());
+        assert!(sanitize_website_url("https://site com espaco.com").is_err());
+
+        let bio = sanitize_profile_bio("Dev Rust | token=ghp_1234567890abcdefghij123456").unwrap();
+        assert!(!bio.contains("ghp_1234567890"));
+        assert!(sanitize_profile_name("   \r\n  ").is_err());
+        assert_eq!(sanitize_profile_name("Ana\nSilva").unwrap(), "AnaSilva");
+    }
+
+    #[test]
+    fn rate_limit_cannot_be_bypassed_by_spoofing_x_forwarded_for() {
+        let limiter = AuthRateLimiter::default();
+        for i in 0..AUTH_MAX_ATTEMPTS_PER_WINDOW {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                "x-forwarded-for",
+                HeaderValue::from_str(&format!("10.0.0.{i}")).unwrap(),
+            );
+            assert!(check_auth_rate_limit(&limiter, &headers, "login", "victim@corp.com"));
+        }
+        let mut spoofed = HeaderMap::new();
+        spoofed.insert("x-forwarded-for", HeaderValue::from_static("203.0.113.99"));
+        assert!(!check_auth_rate_limit(&limiter, &spoofed, "login", "victim@corp.com"));
     }
 }

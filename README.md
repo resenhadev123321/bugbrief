@@ -108,9 +108,10 @@ bugbrief/
   - Campos de formulário `password`, `email`, `hidden` e nomes sensíveis (`senha`, `cpf`, `card`, `cvv`, `otp`) têm seus valores **nunca gravados** (`valor omitido`).
   - Padrões inline de JWT (`eyJ...`), tokens (`ghp_`, `github_pat_`, `sk-`, `xoxb-`, `AIza`, `AKIA`) e e-mails (`[REDACTED_EMAIL]`).
 - **Hardening do Servidor (`bugbrief-server`):**
-  - **Prevenção de Stored XSS em uploads de mídia:** allowlist estrita de MIME types seguros de vídeo/imagem raster (`video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`, `image/png`, `image/jpeg`, `image/webp`, `image/gif`); qualquer outro tipo (`text/html`, `image/svg+xml`, scripts) é convertido para `application/octet-stream` com `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; sandbox`.
-  - **Segredos criptográficos CSPRNG (256 bits):** remoção de qualquer fallback estático de `JWT_SECRET`; geração via `OsRng` tanto para chaves HMAC-SHA256 quanto para tokens de convite (`share_token`).
-  - **Proteção de autenticação:** rate limiting por janela deslizante em `/api/auth/login` e `/api/auth/register` (`429 Too Many Requests`), limite de tamanho de senha contra DoS de CPU no Argon2id e verificação dummy para mitigar enumeração de e-mails por tempo de resposta.
+  - **Prevenção de Stored XSS em uploads de mídia e foto de perfil:** allowlist estrita de MIME types de vídeo/imagem raster, verificação de **assinatura binária (*magic bytes*)** para fotos de perfil (bloqueando SVG/HTML/JS disfarçados de PNG/JPG), `Content-Disposition: attachment` para binários não listados, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; sandbox`.
+  - **Segredos criptográficos CSPRNG (256 bits) & revogação real de sessões:** remoção de qualquer fallback estático de `JWT_SECRET`, geração via `OsRng`, controle de `token_version` no Neon (alterar senha ou clicar em *Encerrar todas as sessões* revoga imediatamente tokens antigos).
+  - **Proteção de autenticação anti-spoofing:** rate limiting por conta + IP em `/api/auth/login`, `/api/auth/register` e `/api/auth/password` (`429 Too Many Requests`, resistente a falsificação de `X-Forwarded-For`), limite de tamanho de senha contra DoS de CPU no Argon2id e verificação dummy para mitigar enumeração de e-mails por tempo de resposta.
+  - **Sanitização de perfil (Nome, Bio e Site):** validação estrita de URLs (`https://`/`http://`, bloqueando `javascript:`, `data:` e credenciais embutidas), redaction automática na bio e renderização segura sem `innerHTML`.
   - **Headers HTTP & CORS restrito:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (impede vazamento de `?invite=` via header `Referer`), `Permissions-Policy`, `CSP` e CORS restrito a origens autorizadas (`PUBLIC_BASE_URL`, loopback e `CORS_ORIGINS`).
   - **Higiene de banco e limites de payload:** erros internos do PostgreSQL/SQLx nunca vazam para o cliente; wildcards `LIKE` são escapados; payloads JSON são limitados a 2 MiB (mantendo `MAX_UPLOAD_MB` apenas na rota multipart de mídia).
 - **Hardening Desktop, CLI, Android e Docker:**
@@ -235,7 +236,11 @@ bugbrief sync
 | `GET` | `/app` | Interface principal (Desktop Linux, Windows `.exe`, Android e Web) |
 | `GET` | `/explorar` | Página pública de busca de bugs (com filtros *Todos / Com vídeo / Resolvidos*) |
 | `GET` | `/r/:id` | Visualizador do bug com player de vídeo, logs e comentários da comunidade |
-| `POST` | `/api/auth/register` / `login` | Cadastro e autenticação (Argon2id + token HMAC-SHA256 + rate limit) |
+| `POST` | `/api/auth/register` / `login` | Cadastro e autenticação por e-mail e senha (Argon2id + token HMAC-SHA256 + rate limit) |
+| `POST` | `/api/auth/password` / `logout-all` | Troca de senha e revogação global de sessões (`token_version`) |
+| `GET` / `PATCH` | `/api/account/me` / `profile` | Lê e atualiza perfil da conta (nome, bio e site validado) |
+| `POST` / `DELETE` | `/api/account/avatar` | Upload (máx. 2 MB, validação por *magic bytes*) e remoção de foto de perfil |
+| `GET` | `/api/users/:id/avatar` | Entrega segura da foto de perfil (`nosniff` + `CSP sandbox`) |
 | `GET` | `/api/public/reports?q=` | Lista e pesquisa **somente** relatórios públicos (inclui `comment_count` e `has_solution`) |
 | `POST` / `GET` | `/api/reports` | Cria relatório (rejeita `local`) / lista relatórios do usuário ou compartilhados |
 | `GET` | `/api/reports/:id` | Detalhes do relatório + Markdown (valida permissão ou `?invite=`) |

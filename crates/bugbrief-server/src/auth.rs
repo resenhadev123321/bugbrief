@@ -19,11 +19,17 @@ pub const MAX_PASSWORD_BYTES: usize = 128;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 pub const MIN_JWT_SECRET_BYTES: usize = 32;
 
+fn default_token_version() -> i32 {
+    1
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenClaims {
     pub sub: Uuid,
     pub email: String,
     pub exp: i64,
+    #[serde(default = "default_token_version")]
+    pub ver: i32,
 }
 
 /// Generates a 256-bit cryptographically secure random hex secret (64 hex chars).
@@ -75,10 +81,21 @@ pub fn verify_dummy_password(password: &str) {
 }
 
 pub fn sign_token(secret: &str, user_id: Uuid, email: &str, ttl_seconds: i64) -> Result<String, String> {
+    sign_token_with_version(secret, user_id, email, 1, ttl_seconds)
+}
+
+pub fn sign_token_with_version(
+    secret: &str,
+    user_id: Uuid,
+    email: &str,
+    token_version: i32,
+    ttl_seconds: i64,
+) -> Result<String, String> {
     let claims = TokenClaims {
         sub: user_id,
         email: email.to_lowercase(),
         exp: Utc::now().timestamp() + ttl_seconds,
+        ver: token_version,
     };
     let payload_json = serde_json::to_vec(&claims).map_err(|e| e.to_string())?;
     let payload_b64 = URL_SAFE_NO_PAD.encode(payload_json);
@@ -113,6 +130,7 @@ pub fn verify_token(secret: &str, token: &str) -> Option<Requester> {
     Some(Requester {
         user_id: claims.sub,
         email: claims.email,
+        token_version: claims.ver,
     })
 }
 
