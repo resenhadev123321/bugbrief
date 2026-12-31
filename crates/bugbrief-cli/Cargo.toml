@@ -1,0 +1,22 @@
+[package]
+name = "bugbrief-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local-first CLI for BugBrief with SQLite storage, GitHub/Discord export, and server sync"
+
+[[bin]]
+name = "bugbrief"
+path = "src/main.rs"
+
+[dependencies]
+bugbrief-core = { path = "../bugbrief-core" }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+ureq.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+dirs.workspace = true
+mime_guess.workspace = true

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="BugBriefTheme" parent="android:Theme.Material.NoActionBar">
+        <item name="android:colorPrimary">#71fa4c</item>
+        <item name="android:colorPrimaryDark">#050705</item>
+        <item name="android:colorAccent">#71fa4c</item>
+        <item name="android:windowBackground">#050705</item>
+        <item name="android:statusBarColor">#050705</item>
+        <item name="android:navigationBarColor">#050705</item>
+    </style>
+</resources>

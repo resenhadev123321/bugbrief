@@ -1,0 +1,11 @@
+[package]
+name = "bugbrief-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Core schema, redaction, step capture, and report renderers for BugBrief"
+
+[dependencies]
+serde.workspace = true
+regex.workspace = true
+percent-encoding.workspace = true

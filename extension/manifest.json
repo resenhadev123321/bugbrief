@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "BugBrief",
+  "version": "0.1.0",
+  "description": "Transforma a coleta de contexto de bugs em um relatório pronto para GitHub Issues, Discord ou servidor BugBrief.",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "BugBrief — Capturar contexto de bug",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self';"
+  },
+  "web_accessible_resources": []
+}

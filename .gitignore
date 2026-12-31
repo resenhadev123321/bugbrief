@@ -1,0 +1,13 @@
+/target
+/data
+.env
+.env.*
+!.env.example
+extension/node_modules
+extension/dist
+*.db
+*.db-wal
+*.db-shm
+*.jks
+*.keystore
+bugbrief-*.md

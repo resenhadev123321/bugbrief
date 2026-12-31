@@ -1,0 +1,1695 @@
+//! Modern BugBrief Web UI — Black (`#050705`) & Neon Green (`#71fa4c`) design system.
+//!
+//! Serves:
+//! - `/app` (and `/`) — PC AppImage, Android APK & PWA dashboard (offline local + Neon sync)
+//! - `/explorar` — public searchable gallery of `visibility = 'public'` bug reports
+//! - `/r/:id` — report & video viewer with community comments (video timestamps + solutions)
+
+use crate::icons::COOLICONS_SPRITE;
+
+pub fn logo_192_png() -> &'static [u8] {
+    include_bytes!("../assets/logo-192.png")
+}
+
+pub fn logo_512_png() -> &'static [u8] {
+    include_bytes!("../assets/logo-512.png")
+}
+
+pub fn manifest_json() -> &'static str {
+    r##"{
+  "name": "BugBrief — Relatórios de Bug com Vídeo",
+  "short_name": "BugBrief",
+  "description": "Grave vídeos de bugs, explique o problema, mantenha local no app ou envie para seu servidor privado.",
+  "start_url": "/app",
+  "display": "standalone",
+  "background_color": "#050705",
+  "theme_color": "#71fa4c",
+  "lang": "pt-BR",
+  "icons": [
+    {
+      "src": "/logo-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/logo-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}"##
+}
+
+pub fn service_worker_js() -> &'static str {
+    r#"
+const CACHE = 'bugbrief-pwa-v4';
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/app', '/explorar', '/manifest.webmanifest', '/logo-192.png'])));
+  self.skipWaiting();
+});
+self.addEventListener('activate', (e) => {
+  e.waitUntil(self.clients.claim());
+});
+self.addEventListener('fetch', (e) => {
+  if (e.request.method !== 'GET' || e.request.url.includes('/api/')) return;
+  e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+});
+"#
+}
+
+const SHARED_CSS: &str = r#"
+:root {
+  color-scheme: dark;
+  --bg: #050705;
+  --bg-elev: #0a0f0a;
+  --surface: #0e150e;
+  --surface-hover: #141f14;
+  --input: #070b07;
+  --border: #1d2e1b;
+  --border-strong: #2c4728;
+  --text: #f3fff1;
+  --text-soft: #c5dec1;
+  --muted: #7f9a7b;
+  --green: #71fa4c;
+  --green-hover: #8bff6b;
+  --green-glow: rgba(113, 250, 76, 0.16);
+  --green-dim: rgba(113, 250, 76, 0.09);
+  --danger: #ff5a5f;
+  --danger-dim: rgba(255, 90, 95, 0.14);
+  --radius: 14px;
+  --radius-sm: 10px;
+}
+* { box-sizing: border-box; }
+html, body {
+  margin: 0;
+  min-height: 100%;
+  font-family: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background:
+    radial-gradient(900px 420px at 85% -80px, rgba(113, 250, 76, 0.09), transparent 65%),
+    radial-gradient(600px 360px at -10% 100%, rgba(113, 250, 76, 0.05), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+a { color: var(--green); text-decoration: none; }
+a:hover { text-decoration: underline; }
+.hidden { display: none !important; }
+.ico {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  display: inline-block;
+  vertical-align: -3px;
+}
+.ico-sm { width: 14px; height: 14px; vertical-align: -2px; }
+
+/* Buttons */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  padding: 10px 15px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: transform .12s ease, background .15s ease, border-color .15s ease, box-shadow .15s ease;
+  white-space: nowrap;
+}
+.btn-sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+.btn:active { transform: translateY(1px); }
+.btn-primary {
+  background: var(--green);
+  color: #040804;
+  box-shadow: 0 0 0 1px rgba(113, 250, 76, 0.2), 0 6px 20px -6px rgba(113, 250, 76, 0.45);
+}
+.btn-primary:hover { background: var(--green-hover); }
+.btn-ghost {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border);
+}
+.btn-ghost:hover {
+  background: var(--surface-hover);
+  border-color: var(--green);
+  color: var(--green);
+}
+.btn-danger {
+  background: var(--danger-dim);
+  color: #ff9c9f;
+  border-color: rgba(255, 90, 95, 0.35);
+}
+.btn-danger:hover { border-color: var(--danger); }
+
+/* Badges */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--green-dim);
+  color: var(--green);
+  border: 1px solid var(--border);
+}
+.badge-solid {
+  background: var(--green);
+  color: #040804;
+  border-color: var(--green);
+  font-weight: 700;
+}
+.badge-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--green);
+  box-shadow: 0 0 8px var(--green);
+}
+.badge-muted {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--muted);
+  border-color: var(--border);
+}
+
+/* Cards & Inputs */
+.card {
+  background: linear-gradient(180deg, rgba(16, 25, 16, 0.92), rgba(10, 15, 10, 0.95));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+  box-shadow: 0 12px 36px -22px rgba(0, 0, 0, 0.9);
+}
+.label {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-soft);
+  margin: 0 0 6px;
+}
+.field { margin-bottom: 14px; }
+input[type="text"], input[type="email"], input[type="password"], input[type="search"], textarea, select {
+  width: 100%;
+  font: inherit;
+  font-size: 14px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--input);
+  color: var(--text);
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+input:focus, textarea:focus, select:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px var(--green-dim);
+}
+textarea { resize: vertical; min-height: 82px; line-height: 1.5; }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 720px) {
+  .grid-2 { grid-template-columns: 1fr; }
+}
+video {
+  width: 100%;
+  max-height: 440px;
+  border-radius: 12px;
+  background: #000;
+  border: 1px solid var(--border);
+}
+pre {
+  background: #020402;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 14px;
+  overflow: auto;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #b7ffaa;
+}
+.toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  max-width: min(420px, calc(100vw - 36px));
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #0d160c;
+  border: 1px solid var(--green);
+  color: var(--text);
+  font-size: 13.5px;
+  box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.9), 0 0 24px -10px rgba(113, 250, 76, 0.5);
+  z-index: 99;
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity .18s ease, transform .18s ease;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.toast.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+.toast.error { border-color: var(--danger); color: #ffb3b5; }
+"#;
+
+pub fn viewer_html(report_id: &str) -> String {
+    format!(
+        r##"<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#71fa4c" />
+  <link rel="icon" type="image/png" href="/logo-192.png" />
+  <title>BugBrief — Relatório</title>
+  <style>
+    {SHARED_CSS}
+    .wrap {{ max-width: 980px; margin: 0 auto; padding: 20px 16px 64px; }}
+    .topbar {{
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 20px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }}
+    .brand {{ display: flex; align-items: center; gap: 10px; }}
+    .logo {{ width: 36px; height: 36px; border-radius: 10px; }}
+    .title {{ font-size: 1.5rem; font-weight: 800; margin: 0 0 8px; color: var(--text); letter-spacing: -0.02em; }}
+    .section-head {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }}
+    .section-title {{ font-size: 0.96rem; font-weight: 700; color: var(--green); margin: 0; display: flex; align-items: center; gap: 8px; }}
+    .ea-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-top: 14px; }}
+    .ea-box {{ background: var(--input); border: 1px solid var(--border); border-radius: 10px; padding: 12px; font-size: 13.5px; }}
+    .ea-box strong {{ display: block; font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--green); margin-bottom: 4px; }}
+    table {{ width: 100%; border-collapse: collapse; font-size: 13.5px; }}
+    th, td {{ text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); word-break: break-word; }}
+    td:first-child {{ color: var(--green); font-weight: 600; width: 150px; }}
+    ol {{ margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }}
+    ol li {{ color: var(--text-soft); font-size: 14px; }}
+    .stack {{ display: flex; flex-direction: column; gap: 16px; }}
+
+    /* Community comments */
+    .comment-list {{ display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }}
+    .comment-item {{
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 13px 14px;
+    }}
+    .comment-item.solution {{
+      border-color: var(--green);
+      background: linear-gradient(180deg, rgba(113, 250, 76, 0.09), rgba(7, 11, 7, 0.96));
+    }}
+    .comment-head {{
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 8px; flex-wrap: wrap; margin-bottom: 8px;
+    }}
+    .comment-author {{ font-weight: 700; font-size: 13.5px; color: var(--text); }}
+    .comment-date {{ font-size: 11.5px; color: var(--muted); }}
+    .comment-body {{ margin: 0; font-size: 14px; color: var(--text-soft); white-space: pre-wrap; line-height: 1.55; word-break: break-word; }}
+    .comment-actions {{ display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }}
+    .ts-pill {{
+      display: inline-flex; align-items: center; gap: 5px;
+      background: var(--green-dim); color: var(--green);
+      border: 1px solid var(--border-strong); border-radius: 999px;
+      padding: 3px 9px; font-size: 11.5px; font-weight: 700;
+      cursor: pointer; font-family: ui-monospace, monospace;
+    }}
+    .ts-pill:hover {{ background: var(--green); color: #050705; }}
+    .comment-form {{
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+    }}
+    .pin-row {{
+      display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; flex-wrap: wrap; margin-top: 10px;
+    }}
+    .pin-check {{
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 13px; color: var(--text-soft); cursor: pointer;
+    }}
+    .pin-check input {{ width: auto; accent-color: var(--green); }}
+  </style>
+</head>
+<body>
+  {COOLICONS_SPRITE}
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a href="/app" style="display:flex;align-items:center;gap:10px;text-decoration:none;">
+          <img src="/logo-192.png" alt="BugBrief" class="logo" />
+          <strong style="font-size:1.05rem;color:var(--green);">BugBrief</strong>
+        </a>
+        <span id="vis-badge" class="badge"><span class="badge-dot"></span>Carregando</span>
+        <span id="solved-badge" class="badge badge-solid hidden"><svg class="ico ico-sm"><use href="#ci-check-big"/></svg> Resolvido</span>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <a href="/explorar" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Explorar bugs</a>
+        <a href="/app" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-arrow-left-md"/></svg> Voltar ao App</a>
+        <button id="copy-md" class="btn btn-primary btn-sm hidden"><svg class="ico ico-sm"><use href="#ci-copy"/></svg> Copiar Markdown</button>
+      </div>
+    </header>
+
+    <section id="gate" class="card hidden" style="max-width:440px;margin:48px auto;">
+      <h2 class="section-title" style="margin-bottom:8px;">Acesso restrito</h2>
+      <p style="color:var(--muted);font-size:14px;margin:0 0 18px;">
+        Este relatório é privado. Entre com uma conta autorizada pelo criador para assistir ao vídeo e comentar.
+      </p>
+      <form id="login-form">
+        <div class="field">
+          <label class="label" for="email">E-mail autorizado</label>
+          <input id="email" type="email" placeholder="voce@empresa.com" required />
+        </div>
+        <div class="field">
+          <label class="label" for="password">Senha</label>
+          <input id="password" type="password" placeholder="••••••••" required />
+        </div>
+        <button type="submit" class="btn btn-primary" style="width:100%;">Entrar e visualizar</button>
+      </form>
+      <p id="gate-error" style="color:var(--danger);font-size:13px;margin:12px 0 0;"></p>
+    </section>
+
+    <main id="content" class="stack hidden">
+      <div class="card">
+        <h1 id="title" class="title"></h1>
+        <p id="desc" style="white-space:pre-wrap;color:var(--text-soft);margin:0;line-height:1.6;"></p>
+        <div id="expected-actual" class="ea-grid"></div>
+      </div>
+
+      <div id="media-card" class="card hidden">
+        <div class="section-head">
+          <h2 class="section-title">Evidências em vídeo / imagem</h2>
+          <span style="font-size:12px;color:var(--muted);">Clique no tempo de um comentário abaixo para pular no vídeo</span>
+        </div>
+        <div id="media-list" class="stack"></div>
+      </div>
+
+      <div id="steps-card" class="card hidden">
+        <h2 class="section-title" style="margin-bottom:10px;">Passos para reproduzir</h2>
+        <ol id="steps-list"></ol>
+      </div>
+
+      <div id="env-card" class="card hidden">
+        <h2 class="section-title" style="margin-bottom:10px;">Ambiente</h2>
+        <table><tbody id="env-body"></tbody></table>
+      </div>
+
+      <div id="logs-card" class="card hidden">
+        <h2 class="section-title" style="margin-bottom:10px;">Logs (com redaction)</h2>
+        <pre id="logs-pre"></pre>
+      </div>
+
+      <!-- COMENTÁRIOS DA COMUNIDADE -->
+      <section id="comments-card" class="card">
+        <div class="section-head">
+          <h2 class="section-title">Comunidade &amp; ajuda</h2>
+          <span id="comments-count" class="badge">0 comentários</span>
+        </div>
+
+        <div id="comment-auth-box" class="comment-form hidden">
+          <p style="margin:0 0 10px;font-size:13.5px;color:var(--text-soft);">
+            Entre ou crie uma conta rápida para comentar e ajudar a resolver este bug:
+          </p>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <input id="c-name" type="text" placeholder="Seu nome (para cadastro)" />
+            <input id="c-email" type="email" placeholder="Seu e-mail" />
+          </div>
+          <div class="grid-2" style="margin-bottom:10px;">
+            <input id="c-pass" type="password" placeholder="Senha (mín. 8 caracteres)" />
+            <div style="display:flex;gap:8px;">
+              <button id="c-login" type="button" class="btn btn-primary" style="flex:1;">Entrar</button>
+              <button id="c-register" type="button" class="btn btn-ghost" style="flex:1;">Criar conta</button>
+            </div>
+          </div>
+        </div>
+
+        <form id="comment-form" class="comment-form hidden">
+          <label class="label" for="comment-body">Escreva uma dica, pergunta ou possível solução</label>
+          <textarea id="comment-body" placeholder="Ex.: No segundo 0:12 dá pra ver que o header Content-Type faltou na requisição..." required></textarea>
+          <div class="pin-row">
+            <label id="pin-video-wrap" class="pin-check hidden">
+              <input id="pin-video-ts" type="checkbox" />
+              <span>Marcar momento atual do vídeo (<strong id="pin-video-label" style="color:var(--green);">0:00</strong>)</span>
+            </label>
+            <button type="submit" class="btn btn-primary">Publicar comentário</button>
+          </div>
+        </form>
+
+        <div id="comments-list" class="comment-list"></div>
+      </section>
+    </main>
+  </div>
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const REPORT_ID = "{report_id}";
+    const invite = new URLSearchParams(location.search).get("invite");
+    let currentMarkdown = "";
+    let primaryVideoEl = null;
+
+    function toast(msg, err) {{
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (err ? " error" : "");
+      clearTimeout(window.__bbt);
+      window.__bbt = setTimeout(() => el.classList.remove("show"), 3200);
+    }}
+
+    function fmtSec(sec) {{
+      const s = Math.max(0, Math.floor(sec || 0));
+      const m = Math.floor(s / 60);
+      const r = s % 60;
+      return m + ":" + String(r).padStart(2, "0");
+    }}
+
+    function authHeaders() {{
+      const t = localStorage.getItem("bugbrief_token");
+      return t ? {{ Authorization: "Bearer " + t }} : {{}};
+    }}
+
+    function updateCommentComposerAuth() {{
+      const loggedIn = !!localStorage.getItem("bugbrief_token");
+      document.getElementById("comment-auth-box").classList.toggle("hidden", loggedIn);
+      document.getElementById("comment-form").classList.toggle("hidden", !loggedIn);
+    }}
+
+    async function loadReport() {{
+      const qs = invite ? "?invite=" + encodeURIComponent(invite) : "";
+      const res = await fetch("/api/reports/" + REPORT_ID + qs, {{ headers: authHeaders() }});
+      if (res.status === 401 || res.status === 403) {{
+        document.getElementById("vis-badge").textContent = "Privado";
+        document.getElementById("gate").classList.remove("hidden");
+        return;
+      }}
+      if (!res.ok) {{
+        document.getElementById("vis-badge").textContent = "Erro " + res.status;
+        return;
+      }}
+      renderReport(await res.json());
+      updateCommentComposerAuth();
+      loadComments();
+    }}
+
+    function renderReport(data) {{
+      document.getElementById("gate").classList.add("hidden");
+      document.getElementById("content").classList.remove("hidden");
+      document.getElementById("copy-md").classList.remove("hidden");
+      currentMarkdown = data.markdown || "";
+
+      const badge = document.getElementById("vis-badge");
+      badge.textContent = data.visibility === "private" ? "Privado (restrito)" : "Público";
+      document.getElementById("title").textContent = data.title;
+      document.getElementById("desc").textContent = data.session.description || "";
+
+      const ea = document.getElementById("expected-actual");
+      ea.textContent = "";
+      if (data.session.expected_result) {{
+        const box = document.createElement("div");
+        box.className = "ea-box";
+        box.innerHTML = "<strong>Resultado esperado</strong>";
+        box.appendChild(document.createTextNode(data.session.expected_result));
+        ea.appendChild(box);
+      }}
+      if (data.session.actual_result) {{
+        const box = document.createElement("div");
+        box.className = "ea-box";
+        box.innerHTML = "<strong>Resultado obtido</strong>";
+        box.appendChild(document.createTextNode(data.session.actual_result));
+        ea.appendChild(box);
+      }}
+
+      const mediaList = document.getElementById("media-list");
+      mediaList.textContent = "";
+      primaryVideoEl = null;
+      if (data.media && data.media.length > 0) {{
+        document.getElementById("media-card").classList.remove("hidden");
+        for (const m of data.media) {{
+          if (m.mime_type.startsWith("video/")) {{
+            const v = document.createElement("video");
+            v.controls = true; v.playsInline = true; v.src = m.stream_url;
+            if (!primaryVideoEl) {{
+              primaryVideoEl = v;
+              document.getElementById("pin-video-wrap").classList.remove("hidden");
+              v.addEventListener("timeupdate", () => {{
+                document.getElementById("pin-video-label").textContent = fmtSec(v.currentTime);
+              }});
+            }}
+            mediaList.appendChild(v);
+          }} else if (m.mime_type.startsWith("image/")) {{
+            const img = document.createElement("img");
+            img.src = m.stream_url; img.style.maxWidth = "100%"; img.style.borderRadius = "10px";
+            mediaList.appendChild(img);
+          }} else {{
+            const a = document.createElement("a");
+            a.href = m.stream_url; a.className = "btn btn-ghost";
+            a.textContent = "Baixar " + m.filename;
+            mediaList.appendChild(a);
+          }}
+        }}
+      }}
+
+      const steps = (data.session.steps || []).filter((s) => s.included !== false);
+      if (steps.length > 0) {{
+        document.getElementById("steps-card").classList.remove("hidden");
+        const ol = document.getElementById("steps-list"); ol.textContent = "";
+        for (const st of steps) {{
+          const li = document.createElement("li"); li.textContent = st.summary; ol.appendChild(li);
+        }}
+      }}
+
+      const envEntries = Object.entries(data.session.environment || {{}}).filter(([_, v]) => v);
+      if (envEntries.length > 0) {{
+        document.getElementById("env-card").classList.remove("hidden");
+        const tbody = document.getElementById("env-body"); tbody.textContent = "";
+        for (const [k, v] of envEntries) {{
+          const tr = document.createElement("tr");
+          const td1 = document.createElement("td"); td1.textContent = k;
+          const td2 = document.createElement("td"); td2.textContent = String(v);
+          tr.append(td1, td2); tbody.appendChild(tr);
+        }}
+      }}
+
+      const logs = (data.session.logs || []).filter((l) => l.included !== false);
+      if (logs.length > 0) {{
+        document.getElementById("logs-card").classList.remove("hidden");
+        document.getElementById("logs-pre").textContent = logs
+          .map((l) => `[${{l.timestamp}}] [${{l.level}}] ${{l.message}}`)
+          .join("\n");
+      }}
+    }}
+
+    async function loadComments() {{
+      const qs = invite ? "?invite=" + encodeURIComponent(invite) : "";
+      const res = await fetch("/api/reports/" + REPORT_ID + "/comments" + qs, {{ headers: authHeaders() }});
+      if (!res.ok) return;
+      const data = await res.json();
+      const comments = data.comments || [];
+      document.getElementById("comments-count").textContent =
+        comments.length === 1 ? "1 comentário" : comments.length + " comentários";
+      document.getElementById("solved-badge").classList.toggle("hidden", !comments.some((c) => c.is_solution));
+
+      const list = document.getElementById("comments-list");
+      list.textContent = "";
+      if (comments.length === 0) {{
+        list.innerHTML = "<p style='color:var(--muted);font-size:13.5px;margin:8px 0 0;'>Nenhum comentário ainda. Seja o primeiro da comunidade a ajudar!</p>";
+        return;
+      }}
+
+      for (const c of comments) {{
+        const item = document.createElement("div");
+        item.className = "comment-item" + (c.is_solution ? " solution" : "");
+
+        const head = document.createElement("div");
+        head.className = "comment-head";
+
+        const left = document.createElement("div");
+        left.style.display = "flex"; left.style.alignItems = "center"; left.style.gap = "8px"; left.style.flexWrap = "wrap";
+        const author = document.createElement("span");
+        author.className = "comment-author";
+        author.textContent = c.author_name;
+        left.appendChild(author);
+
+        if (c.is_solution) {{
+          const sol = document.createElement("span");
+          sol.className = "badge badge-solid";
+          sol.innerHTML = '<svg class="ico ico-sm"><use href="#ci-check-big"/></svg> Solução';
+          left.appendChild(sol);
+        }}
+
+        if (typeof c.video_timestamp_sec === "number") {{
+          const tsBtn = document.createElement("button");
+          tsBtn.type = "button";
+          tsBtn.className = "ts-pill";
+          tsBtn.innerHTML = '<svg class="ico ico-sm"><use href="#ci-play"/></svg> ' + fmtSec(c.video_timestamp_sec);
+          tsBtn.title = "Ir para este segundo no vídeo";
+          tsBtn.addEventListener("click", () => {{
+            if (primaryVideoEl) {{
+              primaryVideoEl.currentTime = c.video_timestamp_sec;
+              primaryVideoEl.scrollIntoView({{ behavior: "smooth", block: "center" }});
+              primaryVideoEl.play().catch(() => {{}});
+            }}
+          }});
+          left.appendChild(tsBtn);
+        }}
+
+        const dt = document.createElement("span");
+        dt.className = "comment-date";
+        dt.textContent = new Date(c.created_at).toLocaleString("pt-BR");
+
+        head.append(left, dt);
+        item.appendChild(head);
+
+        const body = document.createElement("p");
+        body.className = "comment-body";
+        body.textContent = c.body;
+        item.appendChild(body);
+
+        if (c.can_mark_solution || c.can_delete) {{
+          const acts = document.createElement("div");
+          acts.className = "comment-actions";
+          if (c.can_mark_solution) {{
+            const sBtn = document.createElement("button");
+            sBtn.type = "button";
+            sBtn.className = "btn btn-ghost btn-sm";
+            sBtn.innerHTML = c.is_solution
+              ? '<svg class="ico ico-sm"><use href="#ci-check-big"/></svg> Desmarcar solução'
+              : '<svg class="ico ico-sm"><use href="#ci-circle-check"/></svg> Marcar como solução';
+            sBtn.addEventListener("click", async () => {{
+              const r = await fetch(`/api/reports/${{REPORT_ID}}/comments/${{c.id}}/solution`, {{
+                method: "POST",
+                headers: authHeaders(),
+              }});
+              if (r.ok) {{ loadComments(); toast("Status da solução atualizado!"); }}
+            }});
+            acts.appendChild(sBtn);
+          }}
+          if (c.can_delete) {{
+            const dBtn = document.createElement("button");
+            dBtn.type = "button";
+            dBtn.className = "btn btn-danger btn-sm";
+            dBtn.textContent = "Excluir";
+            dBtn.addEventListener("click", async () => {{
+              const r = await fetch(`/api/reports/${{REPORT_ID}}/comments/${{c.id}}`, {{
+                method: "DELETE",
+                headers: authHeaders(),
+              }});
+              if (r.ok) {{ loadComments(); toast("Comentário removido."); }}
+            }});
+            acts.appendChild(dBtn);
+          }}
+          item.appendChild(acts);
+        }}
+
+        list.appendChild(item);
+      }}
+    }}
+
+    document.getElementById("comment-form").addEventListener("submit", async (e) => {{
+      e.preventDefault();
+      const bodyInput = document.getElementById("comment-body");
+      const text = bodyInput.value.trim();
+      if (!text) return;
+      const pinChecked = document.getElementById("pin-video-ts").checked;
+      const ts = pinChecked && primaryVideoEl ? Math.floor(primaryVideoEl.currentTime) : null;
+      const qs = invite ? "?invite=" + encodeURIComponent(invite) : "";
+      const res = await fetch("/api/reports/" + REPORT_ID + "/comments" + qs, {{
+        method: "POST",
+        headers: Object.assign({{ "Content-Type": "application/json" }}, authHeaders()),
+        body: JSON.stringify({{ body: text, video_timestamp_sec: ts }}),
+      }});
+      const data = await res.json();
+      if (!res.ok) {{
+        toast(data.error || "Erro ao publicar comentário.", true);
+        return;
+      }}
+      bodyInput.value = "";
+      document.getElementById("pin-video-ts").checked = false;
+      toast("Comentário publicado!");
+      loadComments();
+    }});
+
+    async function quickCommentAuth(endpoint) {{
+      const res = await fetch(endpoint, {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{
+          name: document.getElementById("c-name").value.trim(),
+          email: document.getElementById("c-email").value.trim(),
+          password: document.getElementById("c-pass").value,
+        }}),
+      }});
+      const data = await res.json();
+      if (!res.ok) {{ toast(data.error || "Falha de autenticação", true); return; }}
+      localStorage.setItem("bugbrief_token", data.token);
+      localStorage.setItem("bugbrief_email", data.email);
+      updateCommentComposerAuth();
+      loadComments();
+      toast("Conectado! Agora você pode comentar.");
+    }}
+    document.getElementById("c-login").addEventListener("click", () => quickCommentAuth("/api/auth/login"));
+    document.getElementById("c-register").addEventListener("click", () => quickCommentAuth("/api/auth/register"));
+
+    document.getElementById("login-form").addEventListener("submit", async (e) => {{
+      e.preventDefault();
+      const res = await fetch("/api/auth/login", {{
+        method: "POST",
+        headers: {{ "Content-Type": "application/json" }},
+        body: JSON.stringify({{
+          email: document.getElementById("email").value,
+          password: document.getElementById("password").value
+        }})
+      }});
+      const data = await res.json();
+      if (!res.ok) {{
+        document.getElementById("gate-error").textContent = data.error || "Falha no login";
+        return;
+      }}
+      localStorage.setItem("bugbrief_token", data.token);
+      localStorage.setItem("bugbrief_email", data.email);
+      loadReport();
+    }});
+
+    document.getElementById("copy-md").addEventListener("click", async () => {{
+      await navigator.clipboard.writeText(currentMarkdown);
+      toast("Markdown copiado para a área de transferência!");
+    }});
+
+    loadReport();
+  </script>
+</body>
+</html>"##
+    )
+}
+
+pub fn explore_html() -> &'static str {
+    use std::sync::OnceLock;
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| {
+        EXPLORE_HTML_TEMPLATE
+            .replace("__SHARED_CSS__", SHARED_CSS)
+            .replace("__COOLICONS__", COOLICONS_SPRITE)
+    })
+}
+
+const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#71fa4c" />
+  <link rel="icon" type="image/png" href="/logo-192.png" />
+  <title>BugBrief — Explorar Bugs Públicos</title>
+  <style>
+    __SHARED_CSS__
+    .wrap { max-width: 1080px; margin: 0 auto; padding: 20px 16px 64px; }
+    .topbar {
+      display: flex; justify-content: space-between; align-items: center;
+      gap: 12px; flex-wrap: wrap; margin-bottom: 24px;
+      padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    }
+    .brand { display: flex; align-items: center; gap: 10px; }
+    .logo { width: 36px; height: 36px; border-radius: 10px; }
+    .hero { margin-bottom: 20px; }
+    .hero h1 { font-size: 1.8rem; margin: 0 0 6px; letter-spacing: -0.025em; }
+    .hero h1 span { color: var(--green); }
+    .hero p { margin: 0; color: var(--muted); font-size: 14px; }
+    .search-bar { display: flex; gap: 10px; margin-bottom: 14px; }
+    .search-bar input { font-size: 14.5px; padding: 12px 15px; }
+    .filters { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 20px; }
+    .filter-pill {
+      padding: 6px 12px; border-radius: 999px; border: 1px solid var(--border);
+      background: var(--surface); color: var(--text-soft); font: inherit; font-size: 12.5px;
+      font-weight: 600; cursor: pointer;
+    }
+    .filter-pill.active { background: var(--green); color: #050705; border-color: var(--green); }
+    .results { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+    .bug-card {
+      display: flex; flex-direction: column; justify-content: space-between; gap: 12px;
+      background: linear-gradient(180deg, rgba(16, 25, 16, 0.92), rgba(10, 15, 10, 0.95));
+      border: 1px solid var(--border); border-radius: var(--radius); padding: 18px;
+      text-decoration: none; color: var(--text);
+      transition: border-color .15s ease, transform .12s ease;
+    }
+    .bug-card:hover { border-color: var(--green); transform: translateY(-2px); text-decoration: none; }
+    .bug-title { font-size: 1rem; font-weight: 700; margin: 0; color: var(--text); }
+    .bug-desc { font-size: 13px; color: var(--muted); margin: 6px 0 0; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+    .bug-meta { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+    .bug-badges { display: flex; gap: 6px; flex-wrap: wrap; }
+    .empty { text-align: center; padding: 52px 20px; color: var(--muted); }
+  </style>
+</head>
+<body>
+  __COOLICONS__
+  <div class="wrap">
+    <header class="topbar">
+      <div class="brand">
+        <a href="/app" style="display:flex;align-items:center;gap:10px;text-decoration:none;">
+          <img src="/logo-192.png" alt="BugBrief" class="logo" />
+          <strong style="font-size:1.1rem;color:var(--green);">BugBrief</strong>
+        </a>
+        <span class="badge"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Comunidade</span>
+      </div>
+      <a href="/app" class="btn btn-primary btn-sm"><svg class="ico ico-sm"><use href="#ci-add-plus"/></svg> Reportar bug</a>
+    </header>
+
+    <section class="hero">
+      <h1>Base pública de <span>bugs</span></h1>
+      <p>Pesquise bugs públicos, assista aos vídeos e comente para ajudar a comunidade a resolver.</p>
+    </section>
+
+    <form id="search-form" class="search-bar">
+      <input id="q" type="search" placeholder="Buscar por título ou descrição (ex.: login, checkout, erro 500)..." />
+      <button type="submit" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-search-magnifying-glass"/></svg> Buscar</button>
+    </form>
+
+    <div class="filters">
+      <button type="button" class="filter-pill active" data-filter="all">Todos</button>
+      <button type="button" class="filter-pill" data-filter="video">Com vídeo</button>
+      <button type="button" class="filter-pill" data-filter="solved">Resolvidos</button>
+    </div>
+
+    <section id="results" class="results"></section>
+  </div>
+
+  <script>
+    let allItems = [];
+    let activeFilter = "all";
+
+    function renderItems() {
+      const box = document.getElementById("results");
+      const items = allItems.filter((it) => {
+        if (activeFilter === "video") return !!it.has_video;
+        if (activeFilter === "solved") return !!it.has_solution;
+        return true;
+      });
+      box.textContent = "";
+      if (items.length === 0) {
+        box.innerHTML = "<div class='empty' style='grid-column:1/-1;'>Nenhum bug público encontrado para esse filtro.</div>";
+        return;
+      }
+      for (const item of items) {
+        const a = document.createElement("a");
+        a.className = "bug-card";
+        a.href = item.viewer_url;
+
+        const top = document.createElement("div");
+        const h = document.createElement("h3");
+        h.className = "bug-title";
+        h.textContent = item.title;
+        top.appendChild(h);
+        if (item.description) {
+          const p = document.createElement("p");
+          p.className = "bug-desc";
+          p.textContent = item.description;
+          top.appendChild(p);
+        }
+
+        const meta = document.createElement("div");
+        meta.className = "bug-meta";
+        const left = document.createElement("span");
+        left.textContent = new Date(item.created_at).toLocaleDateString("pt-BR");
+        meta.appendChild(left);
+
+        const badges = document.createElement("div");
+        badges.className = "bug-badges";
+        if (item.has_solution) {
+          const s = document.createElement("span");
+          s.className = "badge badge-solid";
+          s.innerHTML = '<svg class="ico ico-sm"><use href="#ci-check-big"/></svg> Resolvido';
+          badges.appendChild(s);
+        }
+        if (item.has_video) {
+          const v = document.createElement("span");
+          v.className = "badge";
+          v.innerHTML = '<svg class="ico ico-sm"><use href="#ci-monitor-play"/></svg> Vídeo';
+          badges.appendChild(v);
+        }
+        const c = document.createElement("span");
+        c.className = "badge badge-muted";
+        c.innerHTML = '<svg class="ico ico-sm"><use href="#ci-chat-circle"/></svg> ' + (item.comment_count || 0);
+        badges.appendChild(c);
+
+        meta.appendChild(badges);
+        a.append(top, meta);
+        box.appendChild(a);
+      }
+    }
+
+    async function runSearch(q) {
+      const box = document.getElementById("results");
+      box.innerHTML = "<div class='empty' style='grid-column:1/-1;'>Carregando relatórios públicos...</div>";
+      const qs = q ? "?q=" + encodeURIComponent(q) : "";
+      const res = await fetch("/api/public/reports" + qs);
+      if (!res.ok) {
+        box.innerHTML = "<div class='empty' style='grid-column:1/-1;'>Não foi possível carregar os relatórios agora.</div>";
+        return;
+      }
+      const data = await res.json();
+      allItems = data.reports || [];
+      renderItems();
+    }
+
+    document.querySelectorAll(".filter-pill").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        activeFilter = btn.dataset.filter;
+        document.querySelectorAll(".filter-pill").forEach((b) => b.classList.toggle("active", b === btn));
+        renderItems();
+      });
+    });
+
+    document.getElementById("search-form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      runSearch(document.getElementById("q").value.trim());
+    });
+
+    runSearch("");
+  </script>
+</body>
+</html>"##;
+
+pub fn app_html() -> &'static str {
+    use std::sync::OnceLock;
+    static HTML: OnceLock<String> = OnceLock::new();
+    HTML.get_or_init(|| {
+        APP_HTML_TEMPLATE
+            .replace("__SHARED_CSS__", SHARED_CSS)
+            .replace("__COOLICONS__", COOLICONS_SPRITE)
+    })
+}
+
+const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="theme-color" content="#71fa4c" />
+  <link rel="icon" type="image/png" href="/logo-192.png" />
+  <link rel="apple-touch-icon" href="/logo-192.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <title>BugBrief</title>
+  <style>
+    __SHARED_CSS__
+    .shell {
+      display: grid;
+      grid-template-columns: 248px minmax(0, 1fr);
+      min-height: 100vh;
+    }
+    .sidebar {
+      background: rgba(8, 13, 8, 0.96);
+      border-right: 1px solid var(--border);
+      padding: 20px 14px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      position: sticky;
+      top: 0;
+      height: 100vh;
+    }
+    .sb-brand {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 4px 8px 16px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 14px;
+    }
+    .sb-brand-left { display: flex; align-items: center; gap: 10px; }
+    .sb-logo {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      box-shadow: 0 0 18px -6px rgba(113, 250, 76, 0.65);
+    }
+    .sb-title { font-size: 1.05rem; font-weight: 800; color: var(--green); letter-spacing: -0.02em; }
+    .sb-sub { font-size: 11px; color: var(--muted); }
+    .nav { display: flex; flex-direction: column; gap: 4px; }
+    .nav-btn {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--text-soft);
+      font: inherit;
+      font-size: 13.5px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      text-decoration: none;
+      transition: background .14s ease, color .14s ease, border-color .14s ease;
+    }
+    .nav-btn:hover { background: var(--surface); color: var(--green); text-decoration: none; }
+    .nav-btn.active {
+      background: var(--green-dim);
+      color: var(--green);
+      border-color: var(--border-strong);
+    }
+    .sb-foot {
+      border-top: 1px solid var(--border);
+      padding-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .conn-card {
+      background: var(--input);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+    }
+    .main {
+      padding: 26px 32px 72px;
+      max-width: 1060px;
+      width: 100%;
+      margin: 0 auto;
+    }
+    .page-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      gap: 14px;
+      flex-wrap: wrap;
+      margin-bottom: 20px;
+    }
+    .page-head h1 {
+      margin: 0 0 4px;
+      font-size: 1.65rem;
+      font-weight: 800;
+      letter-spacing: -0.025em;
+    }
+    .page-head h1 span { color: var(--green); }
+    .page-head p { margin: 0; color: var(--muted); font-size: 14px; }
+
+    /* Dropzone */
+    .dropzone {
+      border: 1.5px dashed var(--border-strong);
+      border-radius: 12px;
+      padding: 18px;
+      background: var(--input);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 14px;
+      flex-wrap: wrap;
+      transition: border-color .15s ease, background .15s ease;
+    }
+    .dropzone.drag { border-color: var(--green); background: var(--green-dim); }
+    .dropzone-info strong { display: block; font-size: 14px; color: var(--text); }
+    .dropzone-info span { font-size: 12.5px; color: var(--muted); }
+
+    /* Visibility segmented cards */
+    .vis-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+    .vis-card {
+      padding: 12px 13px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--input);
+      cursor: pointer;
+      transition: border-color .14s ease, background .14s ease;
+    }
+    .vis-card:hover { border-color: var(--border-strong); }
+    .vis-card.selected {
+      border-color: var(--green);
+      background: var(--green-dim);
+      box-shadow: 0 0 0 1px rgba(113, 250, 76, 0.25);
+    }
+    .vis-card strong { display: block; font-size: 13px; margin-bottom: 2px; color: var(--text); }
+    .vis-card.selected strong { color: var(--green); }
+    .vis-card span { font-size: 11.5px; color: var(--muted); line-height: 1.35; display: block; }
+
+    /* Action bar */
+    .action-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-top: 18px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+    }
+
+    /* Library grid */
+    .library-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+    .lib-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .lib-card h3 { margin: 0; font-size: 15px; color: var(--green); }
+    .lib-meta { font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+    .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+    .stat {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .stat strong { display: block; font-size: 1.45rem; color: var(--green); }
+    .stat span { font-size: 12px; color: var(--muted); }
+
+    @media (max-width: 860px) {
+      .shell { grid-template-columns: 1fr; }
+      .sidebar { height: auto; position: static; padding: 14px; border-right: 0; border-bottom: 1px solid var(--border); }
+      .nav { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+      .nav-btn { width: auto; padding: 8px 11px; font-size: 12.5px; }
+      .sb-foot { display: none; }
+      .main { padding: 18px 14px 64px; }
+      .vis-grid { grid-template-columns: 1fr; }
+      .stats-row { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  __COOLICONS__
+  <div class="shell">
+    <aside class="sidebar">
+      <div>
+        <div class="sb-brand">
+          <div class="sb-brand-left">
+            <img src="/logo-192.png" alt="BugBrief" class="sb-logo" />
+            <div>
+              <div class="sb-title">BugBrief</div>
+              <div class="sb-sub">Local-first &amp; Neon</div>
+            </div>
+          </div>
+          <button id="android-cfg-btn" class="btn btn-ghost btn-sm hidden" type="button" title="Configurar servidor"><svg class="ico ico-sm"><use href="#ci-settings"/></svg></button>
+        </div>
+        <nav class="nav">
+          <button class="nav-btn active" data-view="new"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-add-plus"/></svg> Novo Relatório</span></button>
+          <button class="nav-btn" data-view="local">
+            <span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-folder"/></svg> Salvos no App</span>
+            <span id="nav-local-count" class="badge">0</span>
+          </button>
+          <button class="nav-btn" data-view="cloud"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-cloud"/></svg> Meus no Site</span></button>
+          <a class="nav-btn" href="/explorar"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-globe"/></svg> Comunidade</span><svg class="ico ico-sm"><use href="#ci-external-link"/></svg></a>
+          <button class="nav-btn" data-view="account"><span style="display:inline-flex;align-items:center;gap:8px;"><svg class="ico"><use href="#ci-user-01"/></svg> Conta &amp; Servidor</span></button>
+        </nav>
+      </div>
+      <div class="sb-foot">
+        <div class="conn-card">
+          <div style="display:flex;align-items:center;gap:7px;font-weight:700;color:var(--text);">
+            <span class="badge-dot" id="health-dot"></span>
+            <span id="health-text">Verificando...</span>
+          </div>
+          <div id="auth-summary" style="color:var(--muted);margin-top:4px;">Modo offline / local</div>
+        </div>
+        <button id="install-btn" class="btn btn-ghost hidden" style="width:100%;">Instalar PWA</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <!-- VIEW: NOVO RELATÓRIO -->
+      <section id="view-new">
+        <div class="page-head">
+          <div>
+            <h1>Novo <span>relatório</span></h1>
+            <p>Grave ou anexe o vídeo, explique o bug e decida se fica só no aparelho ou vai para a comunidade.</p>
+          </div>
+          <span class="badge"><svg class="ico ico-sm"><use href="#ci-shield-check"/></svg> Redaction ativa</span>
+        </div>
+
+        <div class="card">
+          <div class="field">
+            <label class="label" for="title">Título do bug</label>
+            <input id="title" type="text" placeholder="Ex.: Botão de salvar trava com erro 500 no checkout" />
+          </div>
+
+          <div class="field">
+            <label class="label" for="description">Explicação do problema</label>
+            <textarea id="description" placeholder="Explique rapidamente o contexto e o que acontece no vídeo..."></textarea>
+          </div>
+
+          <div class="grid-2">
+            <div class="field">
+              <label class="label" for="expected">Resultado esperado</label>
+              <input id="expected" type="text" placeholder="Deveria salvar e confirmar" />
+            </div>
+            <div class="field">
+              <label class="label" for="actual">Resultado obtido</label>
+              <input id="actual" type="text" placeholder="Spinner infinito e erro 500" />
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="label" for="steps">Passos para reproduzir (1 por linha)</label>
+            <textarea id="steps" placeholder="1. Abrir página de pagamento&#10;2. Preencher formulário&#10;3. Clicar em Confirmar"></textarea>
+          </div>
+
+          <div class="field">
+            <label class="label">Vídeo ou imagem de evidência</label>
+            <div id="dropzone" class="dropzone">
+              <div class="dropzone-info">
+                <strong id="video-label">Arraste um vídeo aqui, escolha da galeria ou grave a tela</strong>
+                <span>Suporta .mp4, .webm, .mov e imagens</span>
+              </div>
+              <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                <button id="rec-start" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-monitor-play"/></svg> Gravar tela</button>
+                <button id="rec-stop" type="button" class="btn btn-danger hidden"><svg class="ico ico-sm"><use href="#ci-stop-circle"/></svg> Parar gravação</button>
+                <label class="btn btn-ghost" style="margin:0;">
+                  <svg class="ico ico-sm"><use href="#ci-folder"/></svg> Escolher arquivo
+                  <input id="video-file" type="file" accept="video/*,image/*" class="hidden" />
+                </label>
+              </div>
+            </div>
+            <video id="video-preview" controls playsinline class="hidden" style="margin-top:12px;"></video>
+          </div>
+
+          <div class="field">
+            <label class="label">Quem pode ver e comentar neste relatório?</label>
+            <div class="vis-grid" id="vis-grid">
+              <div class="vis-card selected" data-vis="local">
+                <strong><svg class="ico ico-sm"><use href="#ci-lock"/></svg> Somente local</strong>
+                <span>Fica salvo só neste dispositivo. Nada sai da sua máquina.</span>
+              </div>
+              <div class="vis-card" data-vis="private">
+                <strong><svg class="ico ico-sm"><use href="#ci-users"/></svg> Privado (restrito)</strong>
+                <span>Envia para o Neon. Só e-mails autorizados ou convite abrem e comentam.</span>
+              </div>
+              <div class="vis-card" data-vis="public">
+                <strong><svg class="ico ico-sm"><use href="#ci-globe"/></svg> Público na comunidade</strong>
+                <span>Aparece em /explorar para a comunidade ver, comentar e sugerir soluções.</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="allowed-box" class="field hidden">
+            <label class="label" for="allowed-emails">E-mails autorizados (separados por vírgula)</label>
+            <input id="allowed-emails" type="text" placeholder="dev@empresa.com, qa@empresa.com" />
+          </div>
+
+          <div class="action-bar">
+            <span id="form-hint" style="font-size:12.5px;color:var(--muted);">
+              Modo atual: salvo somente no dispositivo (IndexedDB).
+            </span>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;">
+              <button id="save-local" type="button" class="btn btn-ghost"><svg class="ico ico-sm"><use href="#ci-download"/></svg> Salvar local</button>
+              <button id="send-server" type="button" class="btn btn-primary"><svg class="ico ico-sm"><use href="#ci-cloud-upload"/></svg> Enviar para o site</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- VIEW: SALVOS NO APP -->
+      <section id="view-local" class="hidden">
+        <div class="page-head">
+          <div>
+            <h1>Salvos no <span>app</span></h1>
+            <p>Seus relatórios e vídeos armazenados offline neste dispositivo.</p>
+          </div>
+        </div>
+        <div class="stats-row">
+          <div class="stat"><strong id="stat-total">0</strong><span>Total no app</span></div>
+          <div class="stat"><strong id="stat-videos">0</strong><span>Com vídeo anexado</span></div>
+          <div class="stat"><strong id="stat-synced">0</strong><span>Sincronizados no site</span></div>
+        </div>
+        <div id="local-list" class="library-grid"></div>
+      </section>
+
+      <!-- VIEW: MEUS NO SITE (NEON) -->
+      <section id="view-cloud" class="hidden">
+        <div class="page-head">
+          <div>
+            <h1>Meus no <span>site</span></h1>
+            <p>Relatórios enviados ou compartilhados com você no Neon — abra para ver comentários da comunidade.</p>
+          </div>
+        </div>
+        <div id="cloud-list" class="library-grid"></div>
+      </section>
+
+      <!-- VIEW: CONTA & SERVIDOR -->
+      <section id="view-account" class="hidden">
+        <div class="page-head">
+          <div>
+            <h1>Conta &amp; <span>servidor</span></h1>
+            <p>Necessária para enviar vídeos ao Neon e comentar nos bugs da comunidade.</p>
+          </div>
+        </div>
+        <div class="card" style="max-width:520px;">
+          <div id="logged-out-box">
+            <div class="field">
+              <label class="label" for="auth-name">Nome (para criar conta)</label>
+              <input id="auth-name" type="text" placeholder="Seu nome" />
+            </div>
+            <div class="field">
+              <label class="label" for="auth-email">E-mail</label>
+              <input id="auth-email" type="email" placeholder="voce@empresa.com" />
+            </div>
+            <div class="field">
+              <label class="label" for="auth-pass">Senha (mín. 8 caracteres)</label>
+              <input id="auth-pass" type="password" placeholder="••••••••" />
+            </div>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px;">
+              <button id="btn-login" type="button" class="btn btn-primary">Entrar</button>
+              <button id="btn-register" type="button" class="btn btn-ghost">Criar conta</button>
+            </div>
+          </div>
+
+          <div id="logged-in-box" class="hidden">
+            <span class="badge" style="margin-bottom:12px;"><span class="badge-dot"></span>Conectado</span>
+            <p id="logged-email" style="font-size:15px;font-weight:700;margin:0 0 16px;"></p>
+            <button id="btn-logout" type="button" class="btn btn-danger">Sair da conta</button>
+          </div>
+
+          <div id="android-server-card" class="hidden" style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border);">
+            <p style="margin:0 0 10px;font-size:13px;color:var(--muted);">Configuração do app Android (URL do servidor ou modo offline):</p>
+            <button id="android-cfg-btn-2" type="button" class="btn btn-ghost">Alterar endereço do servidor</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+
+    // Android native bridge integration
+    if (window.BugBriefAndroid) {
+      document.getElementById("android-cfg-btn").classList.remove("hidden");
+      document.getElementById("android-server-card").classList.remove("hidden");
+      document.getElementById("android-cfg-btn").addEventListener("click", () => window.BugBriefAndroid.openServerSettings());
+      document.getElementById("android-cfg-btn-2").addEventListener("click", () => window.BugBriefAndroid.openServerSettings());
+    }
+
+    let deferredPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault(); deferredPrompt = e;
+      document.getElementById("install-btn").classList.remove("hidden");
+    });
+    document.getElementById("install-btn").addEventListener("click", async () => {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt(); await deferredPrompt.userChoice;
+      deferredPrompt = null; document.getElementById("install-btn").classList.add("hidden");
+    });
+
+    function toast(msg, err = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.className = "toast show" + (err ? " error" : "");
+      clearTimeout(window.__bbToast);
+      window.__bbToast = setTimeout(() => el.classList.remove("show"), 3600);
+    }
+
+    // Navigation
+    const navButtons = document.querySelectorAll(".nav-btn[data-view]");
+    function switchView(name) {
+      navButtons.forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+      ["new", "local", "cloud", "account"].forEach((v) => {
+        document.getElementById("view-" + v).classList.toggle("hidden", v !== name);
+      });
+      if (name === "local") renderLocalList();
+      if (name === "cloud") renderCloudList();
+    }
+    navButtons.forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+
+    fetch("/health").then((r) => r.json()).then((d) => {
+      document.getElementById("health-text").textContent = d.database === "neon-postgres" ? "Neon conectado" : "Online (local)";
+    }).catch(() => {
+      document.getElementById("health-text").textContent = "Offline";
+    });
+
+    // IndexedDB local database
+    function openDB() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open("bugbrief_local_db", 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains("reports")) db.createObjectStore("reports", { keyPath: "id" });
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    async function saveLocalReport(record) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("reports", "readwrite");
+        tx.objectStore("reports").put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    async function deleteLocalReport(id) {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("reports", "readwrite");
+        tx.objectStore("reports").delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+    async function listLocalReports() {
+      const db = await openDB();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction("reports", "readonly");
+        const req = tx.objectStore("reports").getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    // Visibility selector
+    let selectedVis = "local";
+    const visCards = document.querySelectorAll(".vis-card");
+    const visHints = {
+      local: "Modo atual: salvo somente no dispositivo (IndexedDB).",
+      private: "Modo atual: privado no Neon (apenas e-mails autorizados ou convite).",
+      public: "Modo atual: público em /explorar para a comunidade ver e comentar.",
+    };
+    visCards.forEach((card) => {
+      card.addEventListener("click", () => {
+        selectedVis = card.dataset.vis;
+        visCards.forEach((c) => c.classList.toggle("selected", c === card));
+        document.getElementById("allowed-box").classList.toggle("hidden", selectedVis !== "private");
+        document.getElementById("form-hint").textContent = visHints[selectedVis];
+      });
+    });
+
+    // Video selection, drag-and-drop & recording
+    let mediaRecorder = null, recordedChunks = [], currentVideoBlob = null, currentVideoName = "gravacao.webm";
+    function attachMedia(blob, name) {
+      currentVideoBlob = blob;
+      currentVideoName = name;
+      document.getElementById("video-label").textContent = `Selecionado: ${name}`;
+      const preview = document.getElementById("video-preview");
+      if (blob.type && blob.type.startsWith("video/")) {
+        preview.src = URL.createObjectURL(blob);
+        preview.classList.remove("hidden");
+      } else {
+        preview.classList.add("hidden");
+      }
+    }
+    document.getElementById("video-file").addEventListener("change", (e) => {
+      const f = e.target.files[0]; if (f) attachMedia(f, f.name);
+    });
+    const dz = document.getElementById("dropzone");
+    ["dragenter", "dragover"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.add("drag"); }));
+    ["dragleave", "drop"].forEach((ev) => dz.addEventListener(ev, (e) => { e.preventDefault(); dz.classList.remove("drag"); }));
+    dz.addEventListener("drop", (e) => {
+      const f = e.dataTransfer.files[0]; if (f) attachMedia(f, f.name);
+    });
+
+    document.getElementById("rec-start").addEventListener("click", async () => {
+      try {
+        const stream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true });
+        recordedChunks = [];
+        mediaRecorder = new MediaRecorder(stream, { mimeType: "video/webm" });
+        mediaRecorder.ondataavailable = (ev) => { if (ev.data.size > 0) recordedChunks.push(ev.data); };
+        mediaRecorder.onstop = () => {
+          attachMedia(new Blob(recordedChunks, { type: "video/webm" }), "bugbrief-" + Date.now() + ".webm");
+          stream.getTracks().forEach((t) => t.stop());
+        };
+        mediaRecorder.start();
+        document.getElementById("rec-start").classList.add("hidden");
+        document.getElementById("rec-stop").classList.remove("hidden");
+      } catch {
+        toast("Gravação de tela não disponível aqui. Use 'Escolher arquivo' para enviar o vídeo do celular.", true);
+      }
+    });
+    document.getElementById("rec-stop").addEventListener("click", () => {
+      if (mediaRecorder && mediaRecorder.state !== "inactive") mediaRecorder.stop();
+      document.getElementById("rec-stop").classList.add("hidden");
+      document.getElementById("rec-start").classList.remove("hidden");
+    });
+
+    function buildSession() {
+      const now = new Date().toISOString();
+      const rawSteps = document.getElementById("steps").value
+        .split("\n").map((s) => s.trim()).filter(Boolean)
+        .map((summary, i) => ({ id: "st-" + (i + 1), timestamp: now, kind: "note", summary, included: true }));
+      const allowed = document.getElementById("allowed-emails").value
+        .split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+      return {
+        id: "app-" + Date.now().toString(36),
+        created_at: now, updated_at: now, status: "stopped",
+        title: document.getElementById("title").value.trim() || "Bug capturado no BugBrief",
+        description: document.getElementById("description").value.trim(),
+        expected_result: document.getElementById("expected").value.trim(),
+        actual_result: document.getElementById("actual").value.trim(),
+        environment: {
+          os: navigator.platform || "Mobile/Desktop",
+          language: navigator.language,
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+          user_agent: navigator.userAgent,
+          url: location.href,
+        },
+        steps: rawSteps, logs: [], attachments: [],
+        sections: { description: true, expected_actual: true, steps: true, environment: true, logs: true, evidence: true },
+        visibility: selectedVis,
+        access_policy: { allowed_emails: allowed },
+      };
+    }
+
+    document.getElementById("save-local").addEventListener("click", async () => {
+      const session = buildSession();
+      await saveLocalReport({ id: session.id, session, videoBlob: currentVideoBlob, videoName: currentVideoName, savedAt: new Date().toISOString(), remoteUrl: null });
+      toast("Salvo no app com sucesso (somente local).");
+      renderLocalList();
+    });
+
+    document.getElementById("send-server").addEventListener("click", async () => {
+      const session = buildSession();
+      if (session.visibility === "local") {
+        toast("Selecione 'Privado' ou 'Público' acima para enviar ao site.", true);
+        return;
+      }
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) {
+        toast("Entre ou crie uma conta na aba 'Conta & Servidor'.", true);
+        switchView("account");
+        return;
+      }
+      toast("Enviando relatório para o Neon...");
+      const res = await fetch("/api/reports", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ session, visibility: session.visibility, allowed_emails: session.access_policy.allowed_emails }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || "Erro ao enviar relatório.", true); return; }
+      if (currentVideoBlob) {
+        toast("Enviando vídeo anexado...");
+        const form = new FormData();
+        form.append("file", currentVideoBlob, currentVideoName);
+        const up = await fetch(`/api/reports/${data.id}/media`, { method: "POST", headers: { Authorization: "Bearer " + token }, body: form });
+        if (!up.ok) { toast("Relatório salvo, mas falhou ao enviar o vídeo.", true); return; }
+      }
+      const relUrl = data.share_token ? `/r/${data.id}?invite=${data.share_token}` : `/r/${data.id}`;
+      await saveLocalReport({ id: session.id, session, videoBlob: currentVideoBlob, videoName: currentVideoName, savedAt: new Date().toISOString(), remoteUrl: relUrl });
+      toast("Enviado com sucesso! Abrindo relatório...");
+      renderLocalList();
+      setTimeout(() => { location.href = relUrl; }, 900);
+    });
+
+    // Auth
+    function refreshAuthUI() {
+      const email = localStorage.getItem("bugbrief_email");
+      const hasToken = !!localStorage.getItem("bugbrief_token");
+      document.getElementById("auth-summary").textContent = hasToken ? email : "Modo offline / local";
+      document.getElementById("logged-out-box").classList.toggle("hidden", hasToken);
+      document.getElementById("logged-in-box").classList.toggle("hidden", !hasToken);
+      if (hasToken) document.getElementById("logged-email").textContent = email;
+    }
+    async function doAuth(endpoint) {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: document.getElementById("auth-name").value.trim(),
+          email: document.getElementById("auth-email").value.trim(),
+          password: document.getElementById("auth-pass").value,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast(data.error || "Falha de autenticação", true); return; }
+      localStorage.setItem("bugbrief_token", data.token);
+      localStorage.setItem("bugbrief_email", data.email);
+      refreshAuthUI();
+      toast("Conectado com sucesso!");
+    }
+    document.getElementById("btn-login").addEventListener("click", () => doAuth("/api/auth/login"));
+    document.getElementById("btn-register").addEventListener("click", () => doAuth("/api/auth/register"));
+    document.getElementById("btn-logout").addEventListener("click", () => {
+      localStorage.removeItem("bugbrief_token"); localStorage.removeItem("bugbrief_email");
+      refreshAuthUI(); toast("Você saiu da conta.");
+    });
+
+    async function renderCloudList() {
+      const list = document.getElementById("cloud-list");
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token) {
+        list.innerHTML = "<div class='card' style='grid-column:1/-1;color:var(--muted);text-align:center;'>Faça login em 'Conta &amp; Servidor' para ver seus relatórios no Neon.</div>";
+        return;
+      }
+      list.innerHTML = "<div class='card' style='grid-column:1/-1;color:var(--muted);text-align:center;'>Carregando do Neon...</div>";
+      const res = await fetch("/api/reports", { headers: { Authorization: "Bearer " + token } });
+      if (!res.ok) {
+        list.innerHTML = "<div class='card' style='grid-column:1/-1;color:var(--muted);text-align:center;'>Erro ao carregar relatórios.</div>";
+        return;
+      }
+      const data = await res.json();
+      const items = data.reports || [];
+      list.textContent = "";
+      if (items.length === 0) {
+        list.innerHTML = "<div class='card' style='grid-column:1/-1;color:var(--muted);text-align:center;'>Você ainda não enviou nenhum relatório para o servidor.</div>";
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement("div"); card.className = "lib-card";
+        const h = document.createElement("h3"); h.textContent = item.title; card.appendChild(h);
+        const meta = document.createElement("div"); meta.className = "lib-meta";
+        const vis = document.createElement("span"); vis.className = "badge";
+        vis.textContent = item.visibility === "private" ? "Privado" : "Público";
+        const dt = document.createElement("span"); dt.textContent = new Date(item.created_at).toLocaleString("pt-BR");
+        meta.append(vis, dt); card.appendChild(meta);
+        const a = document.createElement("a");
+        a.href = "/r/" + item.id;
+        a.className = "btn btn-primary btn-sm";
+        a.textContent = "Abrir vídeo e comentários";
+        card.appendChild(a);
+        list.appendChild(card);
+      }
+    }
+
+    async function renderLocalList() {
+      const items = (await listLocalReports()).sort((a, b) => (b.savedAt || "").localeCompare(a.savedAt || ""));
+      document.getElementById("nav-local-count").textContent = String(items.length);
+      document.getElementById("stat-total").textContent = String(items.length);
+      document.getElementById("stat-videos").textContent = String(items.filter((i) => !!i.videoBlob).length);
+      document.getElementById("stat-synced").textContent = String(items.filter((i) => !!i.remoteUrl).length);
+
+      const list = document.getElementById("local-list");
+      list.textContent = "";
+      if (items.length === 0) {
+        list.innerHTML = "<div class='card' style='grid-column:1/-1;color:var(--muted);text-align:center;'>Nenhum relatório salvo localmente ainda.</div>";
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement("div"); card.className = "lib-card";
+        const h = document.createElement("h3"); h.textContent = item.session.title; card.appendChild(h);
+        const meta = document.createElement("div"); meta.className = "lib-meta";
+        const vis = document.createElement("span"); vis.className = "badge"; vis.textContent = item.session.visibility;
+        const dt = document.createElement("span"); dt.textContent = new Date(item.savedAt).toLocaleString("pt-BR");
+        meta.append(vis, dt); card.appendChild(meta);
+        if (item.session.description) {
+          const p = document.createElement("p"); p.style.margin = "0"; p.style.fontSize = "13px"; p.style.color = "var(--text-soft)";
+          p.textContent = item.session.description; card.appendChild(p);
+        }
+        if (item.videoBlob && item.videoBlob.type && item.videoBlob.type.startsWith("video/")) {
+          const v = document.createElement("video"); v.controls = true; v.playsInline = true; v.src = URL.createObjectURL(item.videoBlob);
+          card.appendChild(v);
+        }
+        const foot = document.createElement("div"); foot.style.display = "flex"; foot.style.gap = "8px"; foot.style.flexWrap = "wrap";
+        if (item.remoteUrl) {
+          const a = document.createElement("a"); a.href = item.remoteUrl; a.className = "btn btn-primary btn-sm"; a.textContent = "Abrir e comentar";
+          foot.appendChild(a);
+        }
+        const del = document.createElement("button"); del.className = "btn btn-danger btn-sm"; del.textContent = "Excluir";
+        del.addEventListener("click", async () => { await deleteLocalReport(item.id); renderLocalList(); toast("Relatório removido."); });
+        foot.appendChild(del);
+        card.appendChild(foot);
+        list.appendChild(card);
+      }
+    }
+
+    refreshAuthUI();
+    renderLocalList();
+  </script>
+</body>
+</html>"##;

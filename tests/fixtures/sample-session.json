@@ -1,0 +1,88 @@
+{
+  "id": "sess-parity-001",
+  "created_at": "2026-12-31T12:00:00Z",
+  "updated_at": "2026-12-31T12:02:00Z",
+  "status": "stopped",
+  "title": "Falha 500 no checkout ao aplicar cupom",
+  "description": "Ao aplicar o cupom NATAL20, o servidor retorna 500 para usuario@empresa.com.",
+  "expected_result": "Desconto aplicado e total recalculado.",
+  "actual_result": "Erro 500 exibido e spinner travado.",
+  "environment": {
+    "browser": "Chrome 131.0.0.0",
+    "os": "Linux",
+    "viewport": "1440x900",
+    "url": "https://loja.exemplo.com/checkout?token=segredo_url_123&coupon=NATAL20",
+    "user_agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/131.0.0.0",
+    "language": "pt-BR",
+    "app_version": "2.4.1",
+    "commit_hash": "9f8e7d6"
+  },
+  "steps": [
+    {
+      "id": "st-1",
+      "timestamp": "2026-12-31T12:00:05Z",
+      "kind": "navigate",
+      "summary": "Navegou para `https://loja.exemplo.com/checkout?access_token=abc999secret`",
+      "url": "https://loja.exemplo.com/checkout?access_token=abc999secret",
+      "included": true
+    },
+    {
+      "id": "st-2",
+      "timestamp": "2026-12-31T12:00:10Z",
+      "kind": "click",
+      "summary": "Clicou em \"Aplicar cupom\" (`button#apply-coupon`)",
+      "target": "button#apply-coupon",
+      "included": true
+    }
+  ],
+  "logs": [
+    {
+      "id": "log-1",
+      "timestamp": "2026-12-31T12:00:11Z",
+      "kind": "network",
+      "level": "error",
+      "message": "Internal Server Error Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiI0MiJ9.secretSig123",
+      "network": {
+        "method": "POST",
+        "url": "https://api.exemplo.com/coupons?api_key=chave_secreta_99",
+        "status": 500,
+        "duration_ms": 385,
+        "headers": {
+          "Authorization": "Bearer super_secret_header_tok",
+          "Cookie": "session_id=cookie_secreto_xyz"
+        }
+      },
+      "included": true
+    },
+    {
+      "id": "log-2",
+      "timestamp": "2026-12-31T12:00:12Z",
+      "kind": "console",
+      "level": "warn",
+      "message": "Aviso irrelevante excluído na revisão",
+      "included": false
+    }
+  ],
+  "attachments": [
+    {
+      "id": "att-1",
+      "name": "checkout-bug.webm",
+      "kind": "video",
+      "mime_type": "video/webm",
+      "size_bytes": 1843200,
+      "included": true
+    }
+  ],
+  "sections": {
+    "description": true,
+    "expected_actual": true,
+    "steps": true,
+    "environment": true,
+    "logs": true,
+    "evidence": true
+  },
+  "visibility": "private",
+  "access_policy": {
+    "allowed_emails": ["qa@empresa.com"]
+  }
+}
