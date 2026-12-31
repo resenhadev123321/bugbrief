@@ -104,6 +104,17 @@ pub fn export_discord(
                     .to_string()
             })?;
 
+        let valid_discord_host = webhook.starts_with("https://discord.com/api/webhooks/")
+            || webhook.starts_with("https://discordapp.com/api/webhooks/")
+            || webhook.starts_with("https://canary.discord.com/api/webhooks/")
+            || webhook.starts_with("https://ptb.discord.com/api/webhooks/");
+        if !valid_discord_host {
+            return Err(
+                "URL de webhook do Discord inválida. Deve iniciar com `https://discord.com/api/webhooks/`."
+                    .to_string(),
+            );
+        }
+
         if let (Some(filename), Some(full_md)) = (
             discord.attachment_filename.as_deref(),
             discord.attachment_content.as_deref(),
@@ -160,10 +171,15 @@ fn send_discord_multipart(
     body.extend_from_slice(payload_json.as_bytes());
     body.extend_from_slice(b"\r\n");
 
+    let safe_filename: String = filename
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\r' | '\n' | '\\'))
+        .take(120)
+        .collect();
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         format!(
-            "Content-Disposition: form-data; name=\"files[0]\"; filename=\"{filename}\"\r\nContent-Type: text/markdown; charset=utf-8\r\n\r\n"
+            "Content-Disposition: form-data; name=\"files[0]\"; filename=\"{safe_filename}\"\r\nContent-Type: text/markdown; charset=utf-8\r\n\r\n"
         )
         .as_bytes(),
     );

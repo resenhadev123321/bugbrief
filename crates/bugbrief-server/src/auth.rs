@@ -6,12 +6,18 @@ use argon2::{
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use chrono::Utc;
 use hmac::{Hmac, Mac};
-use rand_core::OsRng;
+use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
+use std::sync::OnceLock;
 use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
+
+/// Maximum accepted password size in bytes to prevent Argon2 CPU DoS attacks.
+pub const MAX_PASSWORD_BYTES: usize = 128;
+pub const MIN_PASSWORD_CHARS: usize = 8;
+pub const MIN_JWT_SECRET_BYTES: usize = 32;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TokenClaims {
@@ -20,7 +26,20 @@ pub struct TokenClaims {
     pub exp: i64,
 }
 
+/// Generates a 256-bit cryptographically secure random hex secret (64 hex chars).
+/// Used instead of hardcoded default secrets whenever `JWT_SECRET` is not provided.
+pub fn generate_csprng_secret() -> String {
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
+}
+
 pub fn hash_password(password: &str) -> Result<String, String> {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return Err(format!(
+            "Senha excede o tamanho máximo permitido ({MAX_PASSWORD_BYTES} bytes)."
+        ));
+    }
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)
@@ -29,12 +48,30 @@ pub fn hash_password(password: &str) -> Result<String, String> {
 }
 
 pub fn verify_password(password: &str, hash: &str) -> bool {
+    if password.len() > MAX_PASSWORD_BYTES {
+        return false;
+    }
     let Ok(parsed) = PasswordHash::new(hash) else {
         return false;
     };
     Argon2::default()
         .verify_password(password.as_bytes(), &parsed)
         .is_ok()
+}
+
+/// Performs a dummy Argon2 verification when an email is not found during login,
+/// mitigating account-enumeration timing side-channels.
+pub fn verify_dummy_password(password: &str) {
+    static DUMMY_HASH: OnceLock<String> = OnceLock::new();
+    let dummy = DUMMY_HASH.get_or_init(|| {
+        hash_password("bugbrief-dummy-timing-equalizer-password").expect("valid dummy hash")
+    });
+    let clamped = if password.len() > MAX_PASSWORD_BYTES {
+        &password[..MAX_PASSWORD_BYTES]
+    } else {
+        password
+    };
+    let _ = verify_password(clamped, dummy);
 }
 
 pub fn sign_token(secret: &str, user_id: Uuid, email: &str, ttl_seconds: i64) -> Result<String, String> {
@@ -55,6 +92,9 @@ pub fn sign_token(secret: &str, user_id: Uuid, email: &str, ttl_seconds: i64) ->
 }
 
 pub fn verify_token(secret: &str, token: &str) -> Option<Requester> {
+    if token.len() > 2048 {
+        return None;
+    }
     let (payload_b64, sig_hex) = token.split_once('.')?;
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).ok()?;
     mac.update(payload_b64.as_bytes());
@@ -86,7 +126,9 @@ pub fn extract_bearer_requester(
 }
 
 pub fn generate_share_token() -> String {
-    format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple())
+    let mut bytes = [0u8; 32];
+    OsRng.fill_bytes(&mut bytes);
+    hex::encode(bytes)
 }
 
 #[cfg(test)]
@@ -100,15 +142,26 @@ mod tests {
         assert!(!verify_password("errada", &hash));
 
         let uid = Uuid::new_v4();
-        let token = sign_token("test-secret", uid, "Dev@Exemplo.com", 3600).unwrap();
-        let req = verify_token("test-secret", &token).expect("valid token");
+        let secret = generate_csprng_secret();
+        assert_eq!(secret.len(), 64);
+
+        let token = sign_token(&secret, uid, "Dev@Exemplo.com", 3600).unwrap();
+        let req = verify_token(&secret, &token).expect("valid token");
         assert_eq!(req.user_id, uid);
         assert_eq!(req.email, "dev@exemplo.com");
 
         // Wrong secret fails
         assert!(verify_token("wrong-secret", &token).is_none());
         // Expired token fails
-        let expired = sign_token("test-secret", uid, "dev@exemplo.com", -10).unwrap();
-        assert!(verify_token("test-secret", &expired).is_none());
+        let expired = sign_token(&secret, uid, "dev@exemplo.com", -10).unwrap();
+        assert!(verify_token(&secret, &expired).is_none());
+    }
+
+    #[test]
+    fn rejects_oversized_passwords_to_prevent_argon2_dos() {
+        let huge = "A".repeat(MAX_PASSWORD_BYTES + 1);
+        assert!(hash_password(&huge).is_err());
+        let valid_hash = hash_password("SenhaValida123!").unwrap();
+        assert!(!verify_password(&huge, &valid_hash));
     }
 }

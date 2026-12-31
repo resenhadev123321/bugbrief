@@ -338,6 +338,7 @@ dependencies = [
  "hex",
  "hmac",
  "mime_guess",
+ "percent-encoding",
  "rand_core 0.6.4",
  "serde",
  "serde_json",
@@ -349,15 +350,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
-]
-
-[[package]]
-name = "bugbrief-wasm"
-version = "0.1.0"
-dependencies = [
- "bugbrief-core",
- "serde",
- "serde_json",
 ]
 
 [[package]]

@@ -2,7 +2,6 @@
 resolver = "2"
 members = [
     "crates/bugbrief-core",
-    "crates/bugbrief-wasm",
     "crates/bugbrief-cli",
     "crates/bugbrief-server",
     "crates/bugbrief-desktop",

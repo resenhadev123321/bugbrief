@@ -1,11 +1,18 @@
 use crate::access::{can_view_report, Requester};
-use crate::auth::{extract_bearer_requester, generate_share_token, hash_password, sign_token, verify_password};
+use crate::auth::{
+    extract_bearer_requester, generate_share_token, hash_password, sign_token,
+    verify_dummy_password, verify_password, MAX_PASSWORD_BYTES, MIN_PASSWORD_CHARS,
+};
 use crate::storage::{parse_byte_range, LocalMediaStorage};
-use crate::viewer::{app_html, explore_html, logo_192_png, logo_512_png, manifest_json, service_worker_js, viewer_html};
+use crate::viewer::{
+    app_html, explore_html, logo_192_png, logo_512_png, manifest_json, service_worker_js,
+    viewer_html,
+};
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
-    http::{header, HeaderMap, StatusCode},
+    extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
+    middleware::{self, Next},
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
     Json, Router,
@@ -13,17 +20,81 @@ use axum::{
 use bugbrief_core::{redact_session, redact_text, render_markdown, BugSession, Visibility};
 use serde::{Deserialize, Serialize};
 use sqlx::{PgPool, Row};
-use std::sync::Arc;
-use tower_http::cors::{Any, CorsLayer};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+use tower_http::cors::{AllowOrigin, CorsLayer};
 use uuid::Uuid;
 
-#[derive(Clone)]
+const SAFE_INLINE_MEDIA_MIMES: &[&str] = &[
+    "video/mp4",
+    "video/webm",
+    "video/quicktime",
+    "video/ogg",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif",
+];
+
+const AUTH_RATE_WINDOW: Duration = Duration::from_secs(60);
+const AUTH_MAX_ATTEMPTS_PER_WINDOW: usize = 10;
+const JSON_BODY_LIMIT_BYTES: usize = 2 * 1024 * 1024; // 2 MiB max for JSON endpoints
+
+#[derive(Default)]
+pub struct AuthRateLimiter {
+    buckets: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl AuthRateLimiter {
+    pub fn check_and_record(&self, key: &str) -> bool {
+        let now = Instant::now();
+        let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
+
+        // Periodic bounded cleanup so memory never grows unboundedly
+        if map.len() > 2048 {
+            map.retain(|_, hits| {
+                hits.retain(|t| now.duration_since(*t) < AUTH_RATE_WINDOW);
+                !hits.is_empty()
+            });
+        }
+
+        let hits = map.entry(key.to_string()).or_default();
+        hits.retain(|t| now.duration_since(*t) < AUTH_RATE_WINDOW);
+        if hits.len() >= AUTH_MAX_ATTEMPTS_PER_WINDOW {
+            return false;
+        }
+        hits.push(now);
+        true
+    }
+}
+
 pub struct AppState {
     pub pool: PgPool,
     pub storage: LocalMediaStorage,
     pub jwt_secret: String,
     pub public_base_url: String,
     pub max_upload_bytes: usize,
+    pub auth_limiter: AuthRateLimiter,
+}
+
+impl AppState {
+    pub fn new(
+        pool: PgPool,
+        storage: LocalMediaStorage,
+        jwt_secret: String,
+        public_base_url: String,
+        max_upload_bytes: usize,
+    ) -> Self {
+        Self {
+            pool,
+            storage,
+            jwt_secret,
+            public_base_url,
+            max_upload_bytes,
+            auth_limiter: AuthRateLimiter::default(),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -124,14 +195,126 @@ struct ReportResponse {
     created_at: String,
 }
 
-pub fn build_router(state: Arc<AppState>) -> Router {
-    let max_bytes = state.max_upload_bytes;
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
+fn build_cors_layer(public_base_url: &str) -> CorsLayer {
+    let mut allowed: Vec<String> = vec![
+        public_base_url.trim_end_matches('/').to_string(),
+        "http://localhost:8787".to_string(),
+        "http://127.0.0.1:8787".to_string(),
+    ];
+    if let Ok(extra) = std::env::var("CORS_ORIGINS") {
+        for item in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            allowed.push(item.trim_end_matches('/').to_string());
+        }
+    }
 
-    Router::new()
+    CorsLayer::new()
+        .allow_origin(AllowOrigin::predicate(move |origin: &HeaderValue, _| {
+            let Ok(orig_str) = origin.to_str() else {
+                return false;
+            };
+            let norm = orig_str.trim_end_matches('/');
+            allowed.iter().any(|a| a.eq_ignore_ascii_case(norm))
+                || norm.starts_with("http://127.0.0.1:")
+                || norm.starts_with("http://localhost:")
+        }))
+        .allow_methods([Method::GET, Method::POST, Method::DELETE, Method::OPTIONS])
+        .allow_headers([
+            header::AUTHORIZATION,
+            header::CONTENT_TYPE,
+            header::ACCEPT,
+            header::RANGE,
+        ])
+}
+
+async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let mut resp = next.run(req).await;
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    headers.insert(
+        axum::http::HeaderName::from_static("permissions-policy"),
+        HeaderValue::from_static("geolocation=(), payment=(), usb=()"),
+    );
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) {
+        headers.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static("frame-ancestors 'none'; object-src 'none'; base-uri 'self'"),
+        );
+    }
+    resp
+}
+
+/// Coerces untrusted upload MIME types to a strict allowlist of video and raster image formats.
+/// Prevents Stored XSS via uploaded `text/html`, `image/svg+xml`, or `application/javascript`.
+pub fn sanitize_media_mime(raw_mime: &str, filename: &str) -> String {
+    let candidate = raw_mime
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+
+    if SAFE_INLINE_MEDIA_MIMES.contains(&candidate.as_str()) {
+        return candidate;
+    }
+
+    let guessed = mime_guess::from_path(filename)
+        .first_or_octet_stream()
+        .essence_str()
+        .to_ascii_lowercase();
+
+    if SAFE_INLINE_MEDIA_MIMES.contains(&guessed.as_str()) {
+        guessed
+    } else {
+        "application/octet-stream".to_string()
+    }
+}
+
+pub fn sanitize_disposition_filename(filename: &str) -> String {
+    let base = filename.rsplit(['/', '\\']).next().unwrap_or(filename);
+    let clean: String = base
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
+        .collect::<String>()
+        .trim_start_matches('.')
+        .chars()
+        .take(80)
+        .collect();
+    if clean.is_empty() {
+        "attachment.bin".to_string()
+    } else {
+        clean
+    }
+}
+
+/// Escapes SQL `LIKE` wildcards (`\`, `%`, `_`) so user search terms match literally.
+pub fn escape_like_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 8);
+    for ch in input.chars().take(120) {
+        if matches!(ch, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+pub fn build_router(state: Arc<AppState>) -> Router {
+    let max_media_bytes = state.max_upload_bytes;
+    let cors = build_cors_layer(&state.public_base_url);
+
+    let media_upload_router = Router::new()
+        .route("/api/reports/:id/media", post(upload_media))
+        .layer(DefaultBodyLimit::max(max_media_bytes));
+
+    let json_and_web_router = Router::new()
         // Health & installable PWA (PC + Mobile)
         .route("/health", get(health))
         .route("/", get(app_page))
@@ -148,7 +331,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // Auth API
         .route("/api/auth/register", post(register))
         .route("/api/auth/login", post(login))
-        // Reports + Video Upload + Access Control + Community Comments API
+        // Reports + Access Control + Community Comments API
         .route("/api/reports", post(create_report).get(list_my_reports))
         .route("/api/reports/:id", get(get_report))
         .route("/api/reports/:id/access", post(update_report_access))
@@ -164,11 +347,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/api/reports/:id/comments/:comment_id",
             delete(delete_comment),
         )
-        .route(
-            "/api/reports/:id/media",
-            post(upload_media).layer(DefaultBodyLimit::max(max_bytes)),
-        )
         .route("/api/reports/:id/media/:asset_id", get(stream_media))
+        .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT_BYTES));
+
+    json_and_web_router
+        .merge(media_upload_router)
+        .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
         .with_state(state)
 }
@@ -242,22 +426,56 @@ fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
     extract_bearer_requester(&state.jwt_secret, auth_header)
 }
 
+fn client_rate_key(headers: &HeaderMap, email: &str) -> String {
+    let ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .unwrap_or("local");
+    format!("{ip}:{email}")
+}
+
+fn is_valid_email_shape(email: &str) -> bool {
+    if email.len() < 5 || email.len() > 254 {
+        return false;
+    }
+    let Some((local, domain)) = email.split_once('@') else {
+        return false;
+    };
+    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+}
+
 async fn register(
     State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
     Json(req): Json<RegisterRequest>,
 ) -> Response {
     let email = req.email.trim().to_lowercase();
     let name = req.name.trim().to_string();
-    if !email.contains('@') || req.password.len() < 8 || name.is_empty() {
+
+    if !state.auth_limiter.check_and_record(&client_rate_key(&headers, &email)) {
+        return json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Muitas tentativas de autenticação. Aguarde um minuto e tente novamente.",
+        );
+    }
+
+    if !is_valid_email_shape(&email)
+        || req.password.chars().count() < MIN_PASSWORD_CHARS
+        || req.password.len() > MAX_PASSWORD_BYTES
+        || name.is_empty()
+        || name.chars().count() > 100
+    {
         return json_error(
             StatusCode::BAD_REQUEST,
-            "Informe nome, e-mail válido e senha com pelo menos 8 caracteres.",
+            "Informe nome (máx. 100), e-mail válido e senha entre 8 e 128 caracteres.",
         );
     }
 
     let hash = match hash_password(&req.password) {
         Ok(h) => h,
-        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(e) => return json_error(StatusCode::BAD_REQUEST, e),
     };
     let user_id = Uuid::new_v4();
 
@@ -272,15 +490,16 @@ async fn register(
     .await;
 
     if let Err(err) = res {
+        tracing::warn!("Falha ao registrar usuário: {err}");
         return json_error(
             StatusCode::CONFLICT,
-            format!("Não foi possível criar conta (e-mail já cadastrado?): {err}"),
+            "Não foi possível criar a conta (verifique se o e-mail já está cadastrado).",
         );
     }
 
-    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 30) {
+    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 7) {
         Ok(t) => t,
-        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
     };
 
     (
@@ -295,14 +514,32 @@ async fn register(
         .into_response()
 }
 
-async fn login(State(state): State<Arc<AppState>>, Json(req): Json<LoginRequest>) -> Response {
+async fn login(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<LoginRequest>,
+) -> Response {
     let email = req.email.trim().to_lowercase();
+
+    if !state.auth_limiter.check_and_record(&client_rate_key(&headers, &email)) {
+        return json_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Muitas tentativas de login. Aguarde um minuto e tente novamente.",
+        );
+    }
+
+    if req.password.len() > MAX_PASSWORD_BYTES || !is_valid_email_shape(&email) {
+        verify_dummy_password(&req.password);
+        return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
+    }
+
     let row = sqlx::query("SELECT id, name, password_hash FROM users WHERE email = $1")
         .bind(&email)
         .fetch_optional(&state.pool)
         .await;
 
     let Ok(Some(row)) = row else {
+        verify_dummy_password(&req.password);
         return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
     };
 
@@ -314,9 +551,9 @@ async fn login(State(state): State<Arc<AppState>>, Json(req): Json<LoginRequest>
         return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
     }
 
-    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 30) {
+    let token = match sign_token(&state.jwt_secret, user_id, &email, 60 * 60 * 24 * 7) {
         Ok(t) => t,
-        Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
     };
 
     Json(AuthResponse {
@@ -345,16 +582,27 @@ async fn create_report(
         );
     }
 
+    if req.allowed_emails.len() > 50
+        || req.session.steps.len() > 500
+        || req.session.logs.len() > 500
+        || req.session.attachments.len() > 25
+    {
+        return json_error(
+            StatusCode::BAD_REQUEST,
+            "Relatório excede os limites máximos de itens permitidos.",
+        );
+    }
+
     // Always redact on the server as defense-in-depth before storing in Neon.
     let mut clean_session = redact_session(&req.session);
     clean_session.visibility = req.visibility;
 
     let report_id = Uuid::new_v4();
     let share_token = generate_share_token();
-    let title = clean_session.effective_title();
+    let title: String = clean_session.effective_title().chars().take(200).collect();
     let session_json = match serde_json::to_value(&clean_session) {
         Ok(v) => v,
-        Err(e) => return json_error(StatusCode::BAD_REQUEST, format!("JSON inválido: {e}")),
+        Err(_) => return json_error(StatusCode::BAD_REQUEST, "Formato JSON do relatório inválido."),
     };
 
     let insert = sqlx::query(
@@ -371,9 +619,10 @@ async fn create_report(
     .await;
 
     if let Err(err) = insert {
+        tracing::error!("Erro ao salvar relatório no banco: {err}");
         return json_error(
             StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Erro ao salvar relatório no banco Neon: {err}"),
+            "Não foi possível salvar o relatório no momento.",
         );
     }
 
@@ -381,7 +630,7 @@ async fn create_report(
         .allowed_emails
         .iter()
         .map(|e| e.trim().to_lowercase())
-        .filter(|e| e.contains('@'))
+        .filter(|e| is_valid_email_shape(e))
     {
         let _ = sqlx::query(
             "INSERT INTO report_access (report_id, email) VALUES ($1, $2) ON CONFLICT DO NOTHING",
@@ -460,12 +709,9 @@ async fn list_public_reports(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ExploreQuery>,
 ) -> Response {
-    let q = query
-        .q
-        .unwrap_or_default()
-        .trim()
-        .to_lowercase();
-    let pattern = format!("%{q}%");
+    let q = query.q.unwrap_or_default().trim().to_lowercase();
+    let escaped = escape_like_pattern(&q);
+    let pattern = format!("%{escaped}%");
 
     let rows = if q.is_empty() {
         sqlx::query(
@@ -484,7 +730,7 @@ async fn list_public_reports(
         .await
     } else {
         sqlx::query(
-            "SELECT r.id, r.title, r.created_at,
+            r#"SELECT r.id, r.title, r.created_at,
                     COALESCE(r.session_json->>'description', '') AS description,
                     EXISTS(SELECT 1 FROM media_assets m WHERE m.report_id = r.id AND m.mime_type LIKE 'video/%') AS has_video,
                     (SELECT COUNT(*) FROM media_assets m WHERE m.report_id = r.id) AS media_count,
@@ -493,11 +739,11 @@ async fn list_public_reports(
              FROM reports r
              WHERE r.visibility = 'public'
                AND (
-                   LOWER(r.title) LIKE $1
-                   OR LOWER(COALESCE(r.session_json->>'description', '')) LIKE $1
+                   LOWER(r.title) LIKE $1 ESCAPE '\'
+                   OR LOWER(COALESCE(r.session_json->>'description', '')) LIKE $1 ESCAPE '\'
                )
              ORDER BY r.created_at DESC
-             LIMIT 60",
+             LIMIT 60"#,
         )
         .bind(&pattern)
         .fetch_all(&state.pool)
@@ -609,7 +855,7 @@ async fn create_comment(
 
     // Automatic redaction so community commenters never leak tokens/passwords either.
     let clean_body = redact_text(trimmed);
-    let ts_sec = req.video_timestamp_sec.filter(|&s| s >= 0);
+    let ts_sec = req.video_timestamp_sec.filter(|&s| (0..=86_400).contains(&s));
 
     let author_name: String = sqlx::query_scalar("SELECT name FROM users WHERE id = $1")
         .bind(user.user_id)
@@ -635,7 +881,7 @@ async fn create_comment(
     .await;
 
     let Ok(row) = res else {
-        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao salvar comentário no Neon.");
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao salvar comentário.");
     };
 
     let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
@@ -767,17 +1013,24 @@ async fn get_report(
     let invite_suffix = query
         .invite
         .as_deref()
-        .map(|tok| format!("?invite={tok}"))
+        .map(|tok| {
+            let encoded: String =
+                percent_encoding::utf8_percent_encode(tok, percent_encoding::NON_ALPHANUMERIC)
+                    .to_string();
+            format!("?invite={encoded}")
+        })
         .unwrap_or_default();
 
     let media: Vec<MediaItemResponse> = media_rows
         .into_iter()
         .map(|row| {
             let asset_id: Uuid = row.get("id");
+            let filename: String = row.get("filename");
+            let stored_mime: String = row.get("mime_type");
             MediaItemResponse {
                 id: asset_id,
-                filename: row.get("filename"),
-                mime_type: row.get("mime_type"),
+                mime_type: sanitize_media_mime(&stored_mime, &filename),
+                filename,
                 size_bytes: row.get("size_bytes"),
                 stream_url: format!("/api/reports/{report_id}/media/{asset_id}{invite_suffix}"),
             }
@@ -815,6 +1068,10 @@ async fn update_report_access(
         Err(resp) => return resp,
     };
 
+    if req.allowed_emails.len() > 50 {
+        return json_error(StatusCode::BAD_REQUEST, "Limite máximo de 50 e-mails autorizados por relatório.");
+    }
+
     let row = sqlx::query("SELECT owner_id FROM reports WHERE id = $1")
         .bind(report_id)
         .fetch_optional(&state.pool)
@@ -851,7 +1108,7 @@ async fn update_report_access(
         .allowed_emails
         .into_iter()
         .map(|e| e.trim().to_lowercase())
-        .filter(|e| e.contains('@'))
+        .filter(|e| is_valid_email_shape(e))
         .collect();
 
     for email in &clean_emails {
@@ -897,24 +1154,22 @@ async fn upload_media(
     }
 
     while let Ok(Some(field)) = multipart.next_field().await {
-        let filename = field
+        let raw_filename = field
             .file_name()
             .map(str::to_string)
             .unwrap_or_else(|| "video.webm".to_string());
-        let mime_type = field
-            .content_type()
-            .map(str::to_string)
-            .unwrap_or_else(|| {
-                mime_guess::from_path(&filename)
-                    .first_or_octet_stream()
-                    .essence_str()
-                    .to_string()
-            });
+        let filename = sanitize_disposition_filename(&raw_filename);
+        let raw_mime = field.content_type().unwrap_or("");
+        let mime_type = sanitize_media_mime(raw_mime, &filename);
 
         let data = match field.bytes().await {
             Ok(b) => b,
-            Err(e) => return json_error(StatusCode::BAD_REQUEST, format!("Erro no upload: {e}")),
+            Err(_) => return json_error(StatusCode::BAD_REQUEST, "Falha ao ler o arquivo enviado (verifique o tamanho máximo)."),
         };
+
+        if data.is_empty() {
+            return json_error(StatusCode::BAD_REQUEST, "O arquivo enviado está vazio.");
+        }
 
         let asset_id = Uuid::new_v4();
         let storage_key = match state
@@ -923,7 +1178,10 @@ async fn upload_media(
             .await
         {
             Ok(k) => k,
-            Err(e) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, e),
+            Err(e) => {
+                tracing::error!("Erro de storage ao salvar mídia: {e}");
+                return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao armazenar arquivo de mídia.");
+            }
         };
 
         let insert = sqlx::query(
@@ -940,9 +1198,10 @@ async fn upload_media(
         .await;
 
         if let Err(err) = insert {
+            tracing::error!("Erro ao registrar mídia no banco: {err}");
             return json_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Erro ao registrar mídia no banco Neon: {err}"),
+                "Erro ao registrar mídia no banco de dados.",
             );
         }
 
@@ -985,7 +1244,17 @@ async fn stream_media(
         return json_error(StatusCode::NOT_FOUND, "Arquivo de mídia não encontrado.");
     };
 
-    let mime_type: String = row.get("mime_type");
+    let raw_filename: String = row.get("filename");
+    let raw_mime: String = row.get("mime_type");
+    let safe_filename = sanitize_disposition_filename(&raw_filename);
+    let safe_mime = sanitize_media_mime(&raw_mime, &safe_filename);
+    let disposition = if safe_mime == "application/octet-stream" {
+        format!("attachment; filename=\"{safe_filename}\"")
+    } else {
+        format!("inline; filename=\"{safe_filename}\"")
+    };
+    let media_csp = "default-src 'none'; media-src 'self'; img-src 'self'; sandbox";
+
     let size_bytes: i64 = row.get("size_bytes");
     let storage_key: String = row.get("storage_key");
     let total = size_bytes.max(0) as u64;
@@ -997,7 +1266,10 @@ async fn stream_media(
                 let content_range = format!("bytes {start}-{end}/{total}");
                 return Response::builder()
                     .status(StatusCode::PARTIAL_CONTENT)
-                    .header(header::CONTENT_TYPE, mime_type)
+                    .header(header::CONTENT_TYPE, &safe_mime)
+                    .header(header::CONTENT_DISPOSITION, &disposition)
+                    .header(header::CONTENT_SECURITY_POLICY, media_csp)
+                    .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
                     .header(header::ACCEPT_RANGES, "bytes")
                     .header(header::CONTENT_RANGE, content_range)
                     .header(header::CONTENT_LENGTH, chunk.len())
@@ -1010,12 +1282,15 @@ async fn stream_media(
     match state.storage.read_all(&storage_key).await {
         Ok(bytes) => Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, mime_type)
+            .header(header::CONTENT_TYPE, &safe_mime)
+            .header(header::CONTENT_DISPOSITION, &disposition)
+            .header(header::CONTENT_SECURITY_POLICY, media_csp)
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
             .header(header::ACCEPT_RANGES, "bytes")
             .header(header::CONTENT_LENGTH, bytes.len())
             .body(Body::from(bytes))
             .unwrap(),
-        Err(e) => json_error(StatusCode::NOT_FOUND, e),
+        Err(_) => json_error(StatusCode::NOT_FOUND, "Arquivo de mídia não encontrado."),
     }
 }
 
@@ -1041,7 +1316,10 @@ async fn load_and_authorize(
     .bind(report_id)
     .fetch_optional(&state.pool)
     .await
-    .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Erro no banco: {e}")))?;
+    .map_err(|e| {
+        tracing::error!("Erro de banco ao carregar relatório {report_id}: {e}");
+        json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro interno ao carregar relatório.")
+    })?;
 
     let Some(row) = row else {
         return Err(json_error(StatusCode::NOT_FOUND, "Relatório não encontrado."));
@@ -1085,8 +1363,10 @@ async fn load_and_authorize(
         ));
     }
 
-    let session: BugSession = serde_json::from_value(session_json)
-        .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("Sessão inválida: {e}")))?;
+    let session: BugSession = serde_json::from_value(session_json).map_err(|e| {
+        tracing::error!("Sessão JSON inválida no banco ({report_id}): {e}");
+        json_error(StatusCode::INTERNAL_SERVER_ERROR, "Dados do relatório inválidos.")
+    })?;
 
     Ok(LoadedReport {
         title,
@@ -1096,4 +1376,52 @@ async fn load_and_authorize(
         session,
         created_at: created_at.to_rfc3339(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn blocks_xss_mime_types_on_media_uploads() {
+        assert_eq!(
+            sanitize_media_mime("text/html; charset=utf-8", "exploit.html"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            sanitize_media_mime("image/svg+xml", "xss.svg"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            sanitize_media_mime("application/javascript", "payload.js"),
+            "application/octet-stream"
+        );
+        assert_eq!(
+            sanitize_media_mime("video/webm; codecs=vp9", "bug.webm"),
+            "video/webm"
+        );
+        assert_eq!(
+            sanitize_media_mime("image/png", "shot.png"),
+            "image/png"
+        );
+    }
+
+    #[test]
+    fn sanitizes_header_filenames_and_like_wildcards() {
+        assert_eq!(
+            sanitize_disposition_filename("../../evil\"\r\nSet-Cookie: a=b.mp4"),
+            "evilSet-Cookieab.mp4"
+        );
+        assert_eq!(escape_like_pattern("100%_bug\\test"), r"100\%\_bug\\test");
+    }
+
+    #[test]
+    fn rate_limits_excessive_auth_attempts() {
+        let limiter = AuthRateLimiter::default();
+        for _ in 0..AUTH_MAX_ATTEMPTS_PER_WINDOW {
+            assert!(limiter.check_and_record("127.0.0.1:user@test.com"));
+        }
+        assert!(!limiter.check_and_record("127.0.0.1:user@test.com"));
+        assert!(limiter.check_and_record("127.0.0.1:other@test.com"));
+    }
 }

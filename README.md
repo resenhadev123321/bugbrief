@@ -5,11 +5,11 @@
 <h1 align="center">BugBrief</h1>
 
 <p align="center">
-  <strong>Transforme a coleta de contexto de bugs em relatórios completos com vídeo, privacidade <em>local-first</em>, redaction automática e ajuda da comunidade.</strong>
+  <strong>Transforme a coleta de contexto de bugs em relatórios completos com vídeo, privacidade <em>local-first</em>, redaction automática, tradução em 7 idiomas e ajuda da comunidade.</strong>
 </p>
 
 <p align="center">
-  Rust · WebAssembly · Chrome MV3 · Linux AppImage · Windows x64 · Android APK · Neon PostgreSQL · Coolicons
+  Rust · Linux AppImage · Windows x64 · Android APK · CLI · Neon PostgreSQL · Coolicons · 7 Idiomas
 </p>
 
 ---
@@ -23,22 +23,21 @@ Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/r
 | **Linux (64-bit)** | [`BugBrief_0.1.0_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
 | **Windows (64-bit)** | [`BugBrief_0.1.0_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
 | **Android (7.0–15)** | [`BugBrief_0.1.0_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_android.apk) | Modo online (Neon/comunidade) + modo offline local |
-| **Chrome / Edge / Brave** | [`BugBrief_0.1.0_chrome_extension.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_chrome_extension.zip) | Descompacte e carregue em `chrome://extensions` |
 
 ---
 
 ## O que é o BugBrief?
 
-Reportar bugs bem costuma ser lento e frustrante: lembrar passos de reprodução, coletar sistema operacional, navegador, versão do app, erros de console, falhas de rede, gravar vídeo e ainda mascarar tokens ou senhas antes de postar.
+Reportar bugs bem costuma ser lento e frustrante: lembrar passos de reprodução, coletar sistema operacional, versão do app, erros, logs, gravar vídeo e ainda mascarar tokens ou senhas antes de postar.
 
-O **BugBrief** elimina esse atrito fechando o ciclo completo — **capturar → revisar → exportar ou compartilhar com vídeo** — em um único ecossistema construído em **Rust** com saída idêntica entre todas as plataformas:
+O **BugBrief** elimina esse atrito fechando o ciclo completo — **capturar → revisar → exportar ou compartilhar com vídeo** — em um único ecossistema nativo construído em **Rust**:
 
-- **App Desktop Linux (`BugBrief_0.1.0_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor embutido e zero terminal.
+- **App Desktop Linux (`BugBrief_0.1.0_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor local embutido (`127.0.0.1` por padrão) e zero terminal.
 - **App Desktop Windows (`BugBrief_0.1.0_windows_x64.exe` / `.zip`)** — executável nativo GUI (Edge WebView2, sem janela preta de CMD) com ícone `.ico` embutido.
 - **App Celular Android (`BugBrief_0.1.0_android.apk`)** — funciona **100% offline** no aparelho (salvando vídeos e explicações localmente) ou conectado ao seu servidor BugBrief para enviar ao **Neon** e participar da comunidade.
-- **Extensão Chrome / Edge / Brave (Manifest V3)** — captura passos (cliques, navegações, inputs seguros), ambiente, erros de console, falhas `fetch`/`XHR` e screenshots em **≤ 5 cliques**, renderizando com o mesmo núcleo Rust compilado para **WebAssembly**.
-- **CLI (`bugbrief`)** — salva sessões em **SQLite local** (`~/.bugbrief/bugbrief.db`) e espelha em `~/.bugbrief/sessions/*.json`, com exportação para GitHub Issues, Discord e Markdown genérico.
-- **Servidor & Site (`bugbrief-server`)** — backend **Axum + Neon PostgreSQL** com controle de acesso estrito (`local` / `private` / `public`), streaming de vídeo **HTTP 206 Range**, página pública de busca **`/explorar`** e **comentários da comunidade com marcação de segundo no vídeo e selo de solução**.
+- **Tradução integrada (7 idiomas + detecção automática por país)** — Português (`PT`), English (`EN`), Español (`ES`), Français (`FR`), Deutsch (`DE`), Italiano (`IT`) e 日本語 (`JA`) nas 3 versões do app.
+- **CLI (`bugbrief`)** — salva sessões em **SQLite local** (`~/.bugbrief/bugbrief.db`) e espelha em `~/.bugbrief/sessions/*.json`, com exportação para GitHub Issues, Discord (`≤ 2000` chars + anexo `.md`) e Markdown genérico.
+- **Servidor & Comunidade (`bugbrief-server`)** — backend **Axum + Neon PostgreSQL** com controle de acesso estrito (`local` / `private` / `public`), streaming de vídeo **HTTP 206 Range**, página pública de busca **`/explorar`** e **comentários da comunidade com marcação de segundo no vídeo e selo de solução**.
 
 ---
 
@@ -47,24 +46,20 @@ O **BugBrief** elimina esse atrito fechando o ciclo completo — **capturar → 
 ```mermaid
 flowchart TB
     Core["crates/bugbrief-core (Rust puro)<br/>Schema único · Redaction · Passos · MD / GitHub / Discord"]
-    Wasm["crates/bugbrief-wasm (WASM)<br/>ABI linear sem wasm-pack"]
 
-    Ext["extension/ (Chrome MV3 + TS)<br/>Captura · Revisão · Exportação"]
-    CLI["crates/bugbrief-cli (Rust)<br/>SQLite local · ~/.bugbrief/sessions · Sync"]
-    Server["crates/bugbrief-server (Axum + Neon)<br/>API · Vídeos HTTP 206 · /app · /explorar · /r/:id · Comentários"]
+    CLI["crates/bugbrief-cli (Rust)<br/>SQLite local · ~/.bugbrief/sessions · Export · Sync HTTPS"]
+    Server["crates/bugbrief-server (Axum + Neon)<br/>API · Vídeos HTTP 206 · /app · /explorar · /r/:id · Comentários · i18n"]
     Desktop["crates/bugbrief-desktop (tao + wry)<br/>Linux AppImage & Windows .exe"]
-    Android["android/ (Java + WebView)<br/>APK Android (Online + Offline local)"]
+    Android["android/ (Java + WebView blindada)<br/>APK Android (Online + Offline local)"]
 
     Neon[("Neon PostgreSQL<br/>users · reports · report_access<br/>media_assets · report_comments")]
     Media[("Storage de Vídeos<br/>Disco local / Volume Docker")]
 
-    Core --> Wasm --> Ext
     Core --> CLI
     Core --> Server
     Server --> Desktop
-    Server -.->|Wi-Fi ou URL pública| Android
+    Server -.->|HTTPS ou Wi-Fi local| Android
     CLI -.->|sync opcional| Server
-    Ext -.->|envio opcional| Server
     Server --> Neon
     Server --> Media
 ```
@@ -75,9 +70,9 @@ flowchart TB
 
 ```text
 bugbrief/
-├── Cargo.toml                             # Cargo workspace (5 crates Rust)
-├── SPEC.md                                # Spec técnica (escopo, não-escopo, decisões e riscos)
-├── Dockerfile                             # Imagem de produção do bugbrief-server
+├── Cargo.toml                             # Cargo workspace (4 crates Rust)
+├── SPEC.md                                # Spec técnica (escopo, arquitetura, segurança e decisões)
+├── Dockerfile                             # Imagem de produção do bugbrief-server (usuário não-root)
 ├── docker-compose.yml                     # Deploy com Neon OU 100% self-hosted (Postgres local)
 ├── .env.example                           # Modelo de variáveis (DATABASE_URL, JWT_SECRET, STORAGE_DIR)
 ├── assets/
@@ -85,49 +80,53 @@ bugbrief/
 │   └── logo.ico                           # Ícone multi-resolução Windows (16..256px)
 ├── crates/
 │   ├── bugbrief-core/                     # Schema BugSession, redaction, passos, MD/GitHub/Discord
-│   ├── bugbrief-wasm/                     # Wrapper WebAssembly do bugbrief-core
-│   ├── bugbrief-cli/                      # CLI `bugbrief` (SQLite + JSON + export + sync)
-│   ├── bugbrief-server/                   # Axum + SQLx (Neon) + migrations + UI verde/preto + Coolicons
+│   ├── bugbrief-cli/                      # CLI `bugbrief` (SQLite 0600 + JSON + export + sync)
+│   ├── bugbrief-server/                   # Axum + SQLx (Neon) + migrations + UI verde/preto + Coolicons + i18n
 │   │   └── migrations/
 │   │       ├── 0001_initial.sql           # users, reports, report_access, media_assets
 │   │       └── 0002_comments.sql          # report_comments (timestamps de vídeo + soluções)
 │   └── bugbrief-desktop/                  # App nativo Linux (AppImage) & Windows (.exe)
-├── extension/                             # Extensão Chrome/Chromium MV3 (TypeScript + esbuild + WASM)
-├── android/                               # Projeto Android nativo (MainActivity + modo offline local)
-├── app/tauri-config/                      # Configuração base para empacotamento Tauri 2
+├── android/                               # Projeto Android nativo (MainActivity + modo offline local + i18n)
+├── app/tauri-config/                      # Configuração complementar para empacotamento desktop/mobile
 ├── scripts/
-│   ├── build-all.sh                       # Build completo: Rust + WASM + Extensão + testes de paridade
+│   ├── build-all.sh                       # Testes completos do workspace + build release CLI & Server
 │   ├── build-appimage.sh                  # Gera target/BugBrief_0.1.0_amd64.AppImage
 │   ├── build-windows.sh                   # Gera target/BugBrief_0.1.0_windows_x64.exe e .zip (cargo-xwin)
 │   └── build-apk.sh                       # Gera e assina target/BugBrief_0.1.0_android.apk
 └── tests/
-    ├── fixtures/sample-session.json       # Fixture compartilhada entre CLI e Extensão WASM
-    └── parity.test.mjs                    # Valida saída byte-a-byte idêntica entre CLI e WASM
+    └── fixtures/sample-session.json       # Fixture de sessão para validação de templates e redaction
 ```
 
 ---
 
-## Privacidade & Redaction em Primeiro Lugar
+## Segurança, Privacidade & Hardening
 
-- **Local-first por padrão:** toda sessão nasce como **`local`** — nada sai do dispositivo automaticamente. O comando `bugbrief sync` e os botões de envio **recusam** enviar sessões marcadas como `local`.
-- **Redaction automática em duas camadas** (na captura e antes de persistir/renderizar — inclusive em comentários da comunidade e arquivos anexados):
+- **Local-first por padrão:** toda sessão nasce como **`local`** — nada sai do dispositivo automaticamente. O comando `bugbrief sync` e a API remota **rejeitam** sessões marcadas como `local`.
+- **Redaction automática em duas camadas** (na captura e antes de persistir/renderizar — inclusive em comentários da comunidade e logs anexados):
   - Headers `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, `X-Auth-Token`.
   - Query params sensíveis (`token`, `access_token`, `api_key`, `secret`, `password`, `jwt`, `session`, `email`, etc.) e credenciais em URLs (`user:pass@host`).
   - Campos de formulário `password`, `email`, `hidden` e nomes sensíveis (`senha`, `cpf`, `card`, `cvv`, `otp`) têm seus valores **nunca gravados** (`valor omitido`).
   - Padrões inline de JWT (`eyJ...`), tokens (`ghp_`, `github_pat_`, `sk-`, `xoxb-`, `AIza`, `AKIA`) e e-mails (`[REDACTED_EMAIL]`).
-- **Controle de acesso estrito no servidor:**
-  - `local` → rejeitado pela API remota (fica só no aparelho).
-  - `private` → apenas o criador, os **e-mails explicitamente autorizados** em `report_access` ou quem possuir o link de convite (`?invite=...`) pode ler o relatório, listar/enviar comentários ou fazer streaming do vídeo.
-  - `public` → aparece em `/explorar` para busca e ajuda da comunidade.
+- **Hardening do Servidor (`bugbrief-server`):**
+  - **Prevenção de Stored XSS em uploads de mídia:** allowlist estrita de MIME types seguros de vídeo/imagem raster (`video/mp4`, `video/webm`, `video/quicktime`, `video/ogg`, `image/png`, `image/jpeg`, `image/webp`, `image/gif`); qualquer outro tipo (`text/html`, `image/svg+xml`, scripts) é convertido para `application/octet-stream` com `Content-Disposition: attachment`, `X-Content-Type-Options: nosniff` e `Content-Security-Policy: default-src 'none'; sandbox`.
+  - **Segredos criptográficos CSPRNG (256 bits):** remoção de qualquer fallback estático de `JWT_SECRET`; geração via `OsRng` tanto para chaves HMAC-SHA256 quanto para tokens de convite (`share_token`).
+  - **Proteção de autenticação:** rate limiting por janela deslizante em `/api/auth/login` e `/api/auth/register` (`429 Too Many Requests`), limite de tamanho de senha contra DoS de CPU no Argon2id e verificação dummy para mitigar enumeração de e-mails por tempo de resposta.
+  - **Headers HTTP & CORS restrito:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (impede vazamento de `?invite=` via header `Referer`), `Permissions-Policy`, `CSP` e CORS restrito a origens autorizadas (`PUBLIC_BASE_URL`, loopback e `CORS_ORIGINS`).
+  - **Higiene de banco e limites de payload:** erros internos do PostgreSQL/SQLx nunca vazam para o cliente; wildcards `LIKE` são escapados; payloads JSON são limitados a 2 MiB (mantendo `MAX_UPLOAD_MB` apenas na rota multipart de mídia).
+- **Hardening Desktop, CLI, Android e Docker:**
+  - **Desktop (Linux/Windows):** servidor embutido faz bind apenas em **`127.0.0.1`** por padrão (expondo na LAN somente se `BUGBRIEF_ALLOW_LAN=1` for definido explicitamente) e persiste segredo único por máquina em `~/.bugbrief/jwt_secret` (`0600`).
+  - **CLI (`bugbrief`):** permissões `0700`/`0600` em `~/.bugbrief`, `config.json`, `bugbrief.db` e `sessions/*.json`; validação anti-*path traversal* em IDs de sessão; exigência de `https://` para servidores fora de `localhost`/LAN e validação de domínio oficial em webhooks do Discord.
+  - **Android (`.apk`):** `android:allowBackup="false"`, `setAllowFileAccess(false)`, bloqueio de mixed content (`MIXED_CONTENT_NEVER_ALLOW`), exigência de `https://` fora da rede Wi-Fi local e isolamento de navegação na `WebView` para que links externos abram no navegador do sistema sem acesso à ponte `@JavascriptInterface`.
+  - **Docker:** execução sob usuário de sistema não-root (`UID 10001`).
 
 ---
 
 ## Como Configurar o Banco Neon (PostgreSQL Serverless)
 
-> **Segurança:** o app, celular e extensão **nunca** falam diretamente com o Neon. Apenas o `bugbrief-server` conecta ao banco usando a `DATABASE_URL` guardada no `.env` do servidor (com TLS `sslmode=require`).
+> **Segurança:** os clientes nunca conectam diretamente ao banco quando hospedado na web — apenas o `bugbrief-server` usa a `DATABASE_URL` guardada no `.env` (com TLS `sslmode=require`).
 
 1. Crie um projeto gratuito em [neon.tech](https://neon.tech) e copie a **Connection String** PostgreSQL.
-2. Copie o modelo de variáveis e preencha sua `DATABASE_URL` e um `JWT_SECRET` forte:
+2. Copie o modelo de variáveis e preencha sua `DATABASE_URL` e um `JWT_SECRET` forte (mínimo 32 caracteres):
    ```bash
    cp .env.example .env
    ```
@@ -140,8 +139,8 @@ bugbrief/
    STORAGE_DIR=./data/media
    MAX_UPLOAD_MB=100
    ```
-3. Para o **App Desktop (AppImage / Windows `.exe`)**, salve o mesmo `.env` em:
-   - **Linux:** `~/.bugbrief/.env`
+3. Para o **App Desktop (AppImage / Windows `.exe`)**, salve o `.env` em:
+   - **Linux:** `~/.bugbrief/.env` (`chmod 600 ~/.bugbrief/.env`)
    - **Windows:** na mesma pasta do `BugBrief.exe` ou em `C:\Users\<usuario>\.bugbrief\.env`
 4. Na primeira execução, as migrations (`0001_initial.sql` e `0002_comments.sql`) são aplicadas automaticamente no Neon.
 
@@ -161,10 +160,11 @@ docker compose --profile local-db up --build
 
 ```bash
 ./scripts/build-appimage.sh
-# Gera: target/BugBrief_0.1.0_amd64.AppImage (~3.5 MB)
+# Gera: target/BugBrief_0.1.0_amd64.AppImage
 ```
 
-Dê duplo clique no `.AppImage` — ele sobe o servidor embutido em `0.0.0.0:8787`, conecta ao seu Neon e abre a janela nativa (compatível com **Wayland** e **X11**).
+Dê duplo clique no `.AppImage` — ele sobe o servidor local seguro em `127.0.0.1:8787`, conecta ao seu Neon e abre a janela nativa (compatível com **Wayland** e **X11**).
+> Para permitir que o seu celular Android conecte ao app Desktop via Wi-Fi local, inicie com `BUGBRIEF_ALLOW_LAN=1 ./BugBrief_0.1.0_amd64.AppImage`.
 
 ### 2. App Desktop Windows (`x64`)
 
@@ -185,39 +185,20 @@ Pré-requisitos: Android SDK (`platforms/android-35`, `build-tools/35.0.0`) e JD
 
 ```bash
 ./scripts/build-apk.sh
-# Gera e assina (v2+v3): target/BugBrief_0.1.0_android.apk (~121 KB)
+# Gera e assina (v2+v3): target/BugBrief_0.1.0_android.apk
 ```
 
 - Transfira o `.apk` para o celular Android e instale.
-- Toque no ícone de engrenagem (`⚙`) para apontar para o IP do seu PC no mesmo Wi-Fi (ex.: `http://192.168.x.x:8787`) ou para sua URL online, **ou** use o **Modo Offline (Local)** para salvar vídeos e explicações direto no celular.
+- Toque no botão **Servidor** para apontar para sua URL `https://...` online (ou para o IP do seu PC no mesmo Wi-Fi `http://192.168.x.x:8787`), **ou** use o **Modo Offline (Local)** para salvar vídeos e explicações direto no celular.
 
-### 4. Extensão Chrome / Edge / Brave (Manifest V3)
-
-```bash
-cd extension && npm install && cd ..
-./scripts/build-all.sh
-# Gera: extension/dist/ (com bugbrief_wasm.wasm embutido)
-```
-
-1. Abra `chrome://extensions` (ou `edge://extensions` / `brave://extensions`).
-2. Ative o **Modo do desenvolvedor** → **Carregar sem compactação** → selecione `extension/dist`.
-3. Fluxo em **≤ 5 cliques**:
-   1. Ícone da extensão → **Iniciar gravação**.
-   2. Reproduza o bug (cliques, navegações, inputs seguros, erros JS e falhas `fetch`/`XHR` são registrados).
-   3. Ícone → **Parar e revisar** (com opções de pausar, retomar, descartar e capturar screenshot).
-   4. Revise título, descrição, *esperado vs. obtido*, marque/desmarque seções e logs individuais.
-   5. Exporte para **GitHub** (URL pré-preenchida ou API REST), **Discord** (`≤ 2000` chars + anexo `.md` automático se exceder), **Markdown** ou envie ao **Servidor BugBrief**.
-
-> **Nota técnica (`fetch`/`XHR` hook vs. `chrome.debugger`):** a extensão usa injeção leve (`MAIN` + `ISOLATED`) com permissões estritamente mínimas (`activeTab`, `scripting`, `storage`, `tabs`), evitando o aviso intrusivo de depuração do Chrome. Trade-off: não captura 404 de sub-recursos estáticos (`<img>`/`<script>`).
-
-### 5. CLI (`bugbrief`)
+### 4. CLI (`bugbrief`)
 
 ```bash
 cargo install --path crates/bugbrief-cli
 ```
 
 ```bash
-# Configurar padrões (~/.bugbrief/config.json)
+# Configurar padrões (~/.bugbrief/config.json criado com permissão 0600)
 bugbrief config --repo minha-org/meu-app
 
 # Iniciar sessão local (captura SO, arquitetura, idioma e git SHA)
@@ -233,14 +214,14 @@ bugbrief note "Abriu o carrinho e clicou em Aplicar cupom"
 bugbrief attach ./server-error.log
 bugbrief attach ./reproducao.mp4
 
-# Exportar usando o mesmo motor da extensão
+# Exportar relatórios formatados
 bugbrief export --to md
 bugbrief export --to github --repo minha-org/meu-app
 bugbrief export --to discord
 
 # Envio opcional (exige mudança explícita de visibilidade para private ou public)
 bugbrief visibility private --allow dev@empresa.com,qa@empresa.com
-bugbrief config --server-url "http://localhost:8787" --api-token "<SEU_TOKEN>"
+bugbrief config --server-url "https://bugs.sua-empresa.com" --api-token "<SEU_TOKEN>"
 bugbrief sync
 ```
 
@@ -251,22 +232,22 @@ bugbrief sync
 | Método | Rota | Descrição |
 |---|---|---|
 | `GET` | `/health` | Status do servidor e conexão Neon |
-| `GET` | `/app` | Interface principal (PC AppImage, Windows `.exe`, Android e PWA) |
+| `GET` | `/app` | Interface principal (Desktop Linux, Windows `.exe`, Android e Web) |
 | `GET` | `/explorar` | Página pública de busca de bugs (com filtros *Todos / Com vídeo / Resolvidos*) |
 | `GET` | `/r/:id` | Visualizador do bug com player de vídeo, logs e comentários da comunidade |
-| `POST` | `/api/auth/register` / `login` | Cadastro e autenticação (Argon2id + token HMAC-SHA256) |
+| `POST` | `/api/auth/register` / `login` | Cadastro e autenticação (Argon2id + token HMAC-SHA256 + rate limit) |
 | `GET` | `/api/public/reports?q=` | Lista e pesquisa **somente** relatórios públicos (inclui `comment_count` e `has_solution`) |
 | `POST` / `GET` | `/api/reports` | Cria relatório (rejeita `local`) / lista relatórios do usuário ou compartilhados |
 | `GET` | `/api/reports/:id` | Detalhes do relatório + Markdown (valida permissão ou `?invite=`) |
 | `POST` | `/api/reports/:id/access` | Atualiza visibilidade e lista de e-mails autorizados (somente dono) |
-| `POST` / `GET` | `/api/reports/:id/media` | Upload multipart de vídeo/imagem e streaming com **HTTP 206 Range** |
+| `POST` / `GET` | `/api/reports/:id/media` | Upload multipart seguro de vídeo/imagem e streaming com **HTTP 206 Range** |
 | `GET` / `POST` | `/api/reports/:id/comments` | Lista e publica comentários (com `video_timestamp_sec` opcional + redaction) |
-| `POST` | `/api/reports/:id/comments/:cid/solution` | Marca/desmarca comentário como **Solução ✓** (somente dono) |
+| `POST` | `/api/reports/:id/comments/:cid/solution` | Marca/desmarca comentário como **Solução** (somente dono) |
 | `DELETE` | `/api/reports/:id/comments/:cid` | Exclui comentário (autor ou dono) |
 
 ---
 
-## Exemplo de Relatório Gerado (CLI & Extensão idênticos)
+## Exemplo de Relatório Gerado
 
 ```markdown
 # Falha 500 no checkout ao aplicar cupom
@@ -288,9 +269,7 @@ Ao aplicar o cupom NATAL20, o servidor retorna 500 para [REDACTED_EMAIL].
 | Campo | Valor |
 | --- | --- |
 | URL | https://loja.exemplo.com/checkout?token=[REDACTED]&coupon=NATAL20 |
-| Navegador | Chrome 131.0.0.0 |
-| Sistema Operacional | Linux |
-| Viewport | 1440x900 |
+| Sistema Operacional | Linux (x86_64) |
 | Idioma | pt-BR |
 | Versão do app | 2.4.1 |
 | Commit | 9f8e7d6 |
@@ -314,11 +293,8 @@ _Gerado por BugBrief_
 ## Testes Automatizados
 
 ```bash
-# 17 testes unitários Rust (redaction idempotente, templates, Discord <= 2000, passos, SQLite local, auth e controle de acesso)
-cargo test --workspace --exclude bugbrief-desktop
-
-# 4 testes de paridade byte-a-byte entre CLI nativa e Extensão WASM
-node --test tests/parity.test.mjs
+# Executa todos os testes unitários e de segurança (redaction, templates, Discord <= 2000, SQLite 0600, anti-XSS, rate limit, auth e controle de acesso)
+./scripts/build-all.sh
 ```
 
 ---
@@ -328,8 +304,7 @@ node --test tests/parity.test.mjs
 1. **Integrações nativas de issue trackers:** Jira, Linear e GitLab Issues.
 2. **Storage de vídeo em nuvem (Cloudflare R2 / Amazon S3):** backend `S3MediaStorage` com URLs pré-assinadas curtas para vídeos privados em escala.
 3. **Times / Organizações no Neon:** controle de acesso por grupo/departamento além de e-mails individuais.
-4. **Modo avançado `chrome.debugger` opt-in:** captura opcional de HAR sanitizado e falhas de sub-recursos estáticos.
-5. **Empacotamento Tauri 2 completo (iOS + macOS + instalador `.msi` Windows)** e wrapper `npx bugbrief` para distribuição rápida da CLI.
+4. **Instaladores adicionais:** macOS (`.dmg`), iOS e instalador `.msi` assinado para Windows.
 
 ---
 

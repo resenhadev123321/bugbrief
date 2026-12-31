@@ -110,7 +110,7 @@ enum Commands {
         #[arg(long)]
         session: Option<String>,
     },
-    /// Exporta a sessão usando o mesmo renderizador da extensão (github, discord, md)
+    /// Exporta a sessão (github, discord, md)
     Export {
         #[arg(long, value_enum)]
         to: ExportTarget,
@@ -123,7 +123,7 @@ enum Commands {
         out: Option<PathBuf>,
         #[arg(long)]
         session: Option<String>,
-        /// Renderiza diretamente a partir de um arquivo JSON de sessão (ex.: exportado da extensão)
+        /// Renderiza diretamente a partir de um arquivo JSON de sessão
         #[arg(long)]
         from_json: Option<PathBuf>,
     },
@@ -135,6 +135,9 @@ enum Commands {
         token: Option<String>,
         #[arg(long)]
         session: Option<String>,
+        /// Permite HTTP sem TLS fora de localhost/LAN (não recomendado)
+        #[arg(long)]
+        allow_insecure_http: bool,
     },
     /// Mostra resumo da sessão ativa
     Status {
@@ -335,6 +338,7 @@ fn run() -> Result<(), String> {
             server,
             token,
             session,
+            allow_insecure_http,
         } => {
             let mut sess = store.load_active_or(session.as_deref())?;
             sync_session_to_server(
@@ -343,6 +347,7 @@ fn run() -> Result<(), String> {
                 &cfg,
                 server.as_deref(),
                 token.as_deref(),
+                allow_insecure_http,
             )?;
         }
 
@@ -477,9 +482,10 @@ fn attach_file(
         AttachmentKind::File
     };
 
-    let media_dir = store.session_media_dir(&session.id);
+    let media_dir = store.session_media_dir(&session.id)?;
     fs::create_dir_all(&media_dir)
         .map_err(|e| format!("Erro ao criar pasta de mídia: {e}"))?;
+    config::set_secure_dir_permissions(&media_dir);
     let att_id = format!("att-{}", &Uuid::new_v4().simple().to_string()[..8]);
     let dest_path = media_dir.join(format!("{att_id}-{file_name}"));
 
@@ -587,6 +593,47 @@ mod tests {
         assert!(!saved_json.contains("topsecret"));
         assert_eq!(loaded.attachments.len(), 1);
         assert_eq!(loaded.attachments[0].kind, AttachmentKind::LogFile);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn enforces_path_traversal_and_https_and_permissions_protections() {
+        let tmp = std::env::temp_dir().join(format!("bugbrief-cli-sec-{}", Uuid::new_v4()));
+        let store = LocalStore::open(&tmp).unwrap();
+
+        // Path traversal in session_id must be rejected
+        assert!(store.load_session("../etc/passwd").is_err());
+        assert!(store.load_session("sess/../../secret").is_err());
+        assert!(store.session_json_path("..\\windows\\win.ini").is_err());
+
+        // HTTPS enforcement for remote public servers; HTTP allowed only for localhost/LAN
+        assert!(sync::validate_server_url("https://bugs.exemplo.com", false).is_ok());
+        assert!(sync::validate_server_url("http://localhost:8787", false).is_ok());
+        assert!(sync::validate_server_url("http://127.0.0.1:8787", false).is_ok());
+        assert!(sync::validate_server_url("http://192.168.1.45:8787", false).is_ok());
+        assert!(sync::validate_server_url("http://evil.exemplo.com:8787", false).is_err());
+        assert!(sync::validate_server_url("javascript:alert(1)", false).is_err());
+
+        // Local credential and session files must have 0600 permissions on Unix
+        let mut cfg = config::CliConfig::default();
+        cfg.api_token = Some("secret-token".into());
+        let cfg_path = save_config(&tmp, &cfg).unwrap();
+        let sess = BugSession::new("sess-sec-1", "2026-12-31T12:00:00Z");
+        let sess_path = store.save_session(&sess).unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let cfg_mode = fs::metadata(&cfg_path).unwrap().permissions().mode() & 0o777;
+            let sess_mode = fs::metadata(&sess_path).unwrap().permissions().mode() & 0o777;
+            let db_mode = fs::metadata(tmp.join("bugbrief.db")).unwrap().permissions().mode() & 0o777;
+            let dir_mode = fs::metadata(&tmp).unwrap().permissions().mode() & 0o777;
+            assert_eq!(cfg_mode, 0o600);
+            assert_eq!(sess_mode, 0o600);
+            assert_eq!(db_mode, 0o600);
+            assert_eq!(dir_mode, 0o700);
+        }
 
         let _ = fs::remove_dir_all(&tmp);
     }

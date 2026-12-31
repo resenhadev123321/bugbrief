@@ -26,3 +26,4 @@ tracing-subscriber.workspace = true
 dotenvy.workspace = true
 thiserror.workspace = true
 mime_guess.workspace = true
+percent-encoding.workspace = true

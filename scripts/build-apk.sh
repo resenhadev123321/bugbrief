@@ -15,9 +15,9 @@ if [ ! -x "$JAVAC" ]; then
   JAVAC="$(which javac)"
 fi
 
-KEYSTORE="$HOME/.bugbrief/bugbrief-android.jks"
-KEY_ALIAS="bugbrief"
-KEY_PASS="bugbrief123"
+KEYSTORE="${ANDROID_KEYSTORE:-$HOME/.bugbrief/bugbrief-android.jks}"
+KEY_ALIAS="${ANDROID_KEY_ALIAS:-bugbrief}"
+KEY_PASS="${ANDROID_KEYSTORE_PASS:-bugbrief123}"
 
 echo "==> 1. Gerando ícones Android mipmap (arredondados) + logo em assets..."
 python3 - "$ROOT_DIR" <<'PY'
@@ -84,7 +84,8 @@ echo "==> 6. Alinhando APK (zipalign)..."
 "$BUILD_TOOLS/zipalign" -f -p 4 "$BUILD_DIR/unaligned.apk" "$BUILD_DIR/aligned.apk"
 
 echo "==> 7. Assinando APK (apksigner)..."
-mkdir -p "$HOME/.bugbrief"
+mkdir -p "$(dirname "$KEYSTORE")"
+chmod 700 "$(dirname "$KEYSTORE")" || true
 if [ ! -f "$KEYSTORE" ]; then
   keytool -genkeypair -v \
     -keystore "$KEYSTORE" \
@@ -93,6 +94,7 @@ if [ ! -f "$KEYSTORE" ]; then
     -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
     -dname "CN=BugBrief, OU=Mobile, O=BugBrief, L=Brasil, S=SP, C=BR"
 fi
+chmod 600 "$KEYSTORE" || true
 
 "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \

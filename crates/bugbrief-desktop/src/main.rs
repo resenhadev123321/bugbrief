@@ -1,7 +1,11 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
-use bugbrief_server::{build_router, AppState, LocalMediaStorage};
+use bugbrief_server::{
+    auth::{generate_csprng_secret, MIN_JWT_SECRET_BYTES},
+    build_router, AppState, LocalMediaStorage,
+};
 use sqlx::postgres::PgPoolOptions;
+use std::fs;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -48,6 +52,58 @@ fn default_storage_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("./data/media"))
 }
 
+/// Loads `JWT_SECRET` from env or creates a unique per-device 256-bit CSPRNG secret in
+/// `~/.bugbrief/jwt_secret` (mode 0600 on Unix), never falling back to a hardcoded secret.
+fn resolve_desktop_jwt_secret() -> String {
+    if let Ok(val) = std::env::var("JWT_SECRET") {
+        if val.trim().len() >= MIN_JWT_SECRET_BYTES {
+            return val.trim().to_string();
+        }
+    }
+
+    if let Some(home) = dirs::home_dir() {
+        let base = home.join(".bugbrief");
+        let _ = fs::create_dir_all(&base);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&base, fs::Permissions::from_mode(0o700));
+        }
+
+        let secret_file = base.join("jwt_secret");
+        if let Ok(existing) = fs::read_to_string(&secret_file) {
+            if existing.trim().len() >= MIN_JWT_SECRET_BYTES {
+                return existing.trim().to_string();
+            }
+        }
+
+        let generated = generate_csprng_secret();
+        if fs::write(&secret_file, &generated).is_ok() {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&secret_file, fs::Permissions::from_mode(0o600));
+            }
+            return generated;
+        }
+    }
+
+    generate_csprng_secret()
+}
+
+fn resolve_desktop_bind_host() -> &'static str {
+    // Bind loopback (127.0.0.1) by default so public Wi-Fi peers cannot probe the local app;
+    // opt-in to LAN access via BUGBRIEF_ALLOW_LAN=1 when pairing a local phone on trusted Wi-Fi.
+    if std::env::var("BUGBRIEF_ALLOW_LAN")
+        .map(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"))
+        .unwrap_or(false)
+    {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    }
+}
+
 fn spawn_embedded_server() -> Result<String, String> {
     let (tx, rx) = oneshot::channel::<Result<String, String>>();
 
@@ -68,8 +124,7 @@ fn spawn_embedded_server() -> Result<String, String> {
                 return;
             };
 
-            let jwt_secret = std::env::var("JWT_SECRET")
-                .unwrap_or_else(|_| "bugbrief-local-desktop-secret-change-me".into());
+            let jwt_secret = resolve_desktop_jwt_secret();
             let storage_dir = default_storage_dir();
             let max_upload_mb: usize = std::env::var("MAX_UPLOAD_MB")
                 .ok()
@@ -82,8 +137,9 @@ fn spawn_embedded_server() -> Result<String, String> {
                 return;
             }
 
-            // Bind 0.0.0.0:8787 so mobile APK on the same Wi-Fi can also connect to this PC server.
-            let listener = match tokio::net::TcpListener::bind("0.0.0.0:8787").await {
+            let host = resolve_desktop_bind_host();
+            let primary_bind = format!("{host}:8787");
+            let listener = match tokio::net::TcpListener::bind(&primary_bind).await {
                 Ok(l) => l,
                 Err(_) => match tokio::net::TcpListener::bind("127.0.0.1:0").await {
                     Ok(l) => l,
@@ -124,13 +180,13 @@ fn spawn_embedded_server() -> Result<String, String> {
                 return;
             }
 
-            let state = Arc::new(AppState {
+            let state = Arc::new(AppState::new(
                 pool,
                 storage,
                 jwt_secret,
-                public_base_url: std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| local_url.clone()),
-                max_upload_bytes: max_upload_mb * 1024 * 1024,
-            });
+                std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| local_url.clone()),
+                max_upload_mb * 1024 * 1024,
+            ));
 
             let app = build_router(state);
             let _ = tx.send(Ok(format!("{local_url}/app")));
@@ -151,8 +207,6 @@ fn main() {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    // If a local server is already up on 127.0.0.1:8787, connect to it directly;
-    // otherwise spawn the embedded server right inside the desktop app.
     let target_url = if std::net::TcpStream::connect("127.0.0.1:8787").is_ok() {
         "http://127.0.0.1:8787/app".to_string()
     } else {

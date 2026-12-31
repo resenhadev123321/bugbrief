@@ -1,8 +1,21 @@
-use crate::config::ensure_dirs;
+use crate::config::{ensure_dirs, set_secure_dir_permissions, set_secure_file_permissions};
 use bugbrief_core::{redact_session, BugSession};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::fs;
 use std::path::{Path, PathBuf};
+
+pub fn validate_session_id(session_id: &str) -> Result<&str, String> {
+    let trimmed = session_id.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 128
+        || !trimmed
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err("ID de sessão inválido.".to_string());
+    }
+    Ok(trimmed)
+}
 
 pub struct LocalStore {
     base_dir: PathBuf,
@@ -24,6 +37,7 @@ impl LocalStore {
         let db_path = base_dir.join("bugbrief.db");
         let conn = Connection::open(&db_path)
             .map_err(|e| format!("Erro ao abrir banco SQLite local ({}): {e}", db_path.display()))?;
+        set_secure_file_permissions(&db_path);
 
         conn.execute_batch(
             "
@@ -52,18 +66,24 @@ impl LocalStore {
         })
     }
 
-    pub fn session_json_path(&self, session_id: &str) -> PathBuf {
-        self.base_dir
+    pub fn session_json_path(&self, session_id: &str) -> Result<PathBuf, String> {
+        let safe_id = validate_session_id(session_id)?;
+        Ok(self
+            .base_dir
             .join("sessions")
-            .join(format!("{session_id}.json"))
+            .join(format!("{safe_id}.json")))
     }
 
-    pub fn session_media_dir(&self, session_id: &str) -> PathBuf {
-        self.base_dir.join("media").join(session_id)
+    pub fn session_media_dir(&self, session_id: &str) -> Result<PathBuf, String> {
+        let safe_id = validate_session_id(session_id)?;
+        let dir = self.base_dir.join("media").join(safe_id);
+        set_secure_dir_permissions(&dir);
+        Ok(dir)
     }
 
     /// Saves the redacted session to both SQLite (`bugbrief.db`) and `~/.bugbrief/sessions/<id>.json`.
     pub fn save_session(&self, session: &BugSession) -> Result<PathBuf, String> {
+        validate_session_id(&session.id)?;
         let clean = redact_session(session);
         let payload_json = serde_json::to_string_pretty(&clean)
             .map_err(|e| format!("Erro ao serializar sessão: {e}"))?;
@@ -98,9 +118,10 @@ impl LocalStore {
             )
             .map_err(|e| format!("Erro ao salvar sessão no SQLite: {e}"))?;
 
-        let json_path = self.session_json_path(&clean.id);
+        let json_path = self.session_json_path(&clean.id)?;
         fs::write(&json_path, &payload_json)
             .map_err(|e| format!("Erro ao gravar JSON em {}: {e}", json_path.display()))?;
+        set_secure_file_permissions(&json_path);
 
         Ok(json_path)
     }
@@ -128,11 +149,12 @@ impl LocalStore {
     }
 
     pub fn load_session(&self, session_id: &str) -> Result<BugSession, String> {
+        let safe_id = validate_session_id(session_id)?;
         let json: Option<String> = self
             .conn
             .query_row(
                 "SELECT payload_json FROM sessions WHERE id = ?1",
-                params![session_id],
+                params![safe_id],
                 |row| row.get(0),
             )
             .optional()
@@ -143,8 +165,8 @@ impl LocalStore {
                 .map_err(|e| format!("Sessão corrompida no SQLite: {e}"));
         }
 
-        // Fallback to JSON file in sessions/ directory (e.g. dropped in manually from extension)
-        let path = self.session_json_path(session_id);
+        // Fallback to JSON file in sessions/ directory
+        let path = self.session_json_path(safe_id)?;
         if path.exists() {
             let raw = fs::read_to_string(&path)
                 .map_err(|e| format!("Erro ao ler {}: {e}", path.display()))?;
@@ -152,7 +174,7 @@ impl LocalStore {
                 .map_err(|e| format!("JSON inválido em {}: {e}", path.display()));
         }
 
-        Err(format!("Sessão '{session_id}' não encontrada."))
+        Err(format!("Sessão '{safe_id}' não encontrada."))
     }
 
     pub fn load_active_or(&self, explicit_id: Option<&str>) -> Result<BugSession, String> {

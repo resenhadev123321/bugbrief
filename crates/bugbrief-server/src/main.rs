@@ -1,4 +1,7 @@
-use bugbrief_server::{build_router, AppState, LocalMediaStorage};
+use bugbrief_server::{
+    auth::{generate_csprng_secret, MIN_JWT_SECRET_BYTES},
+    build_router, AppState, LocalMediaStorage,
+};
 use sqlx::postgres::PgPoolOptions;
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,11 +19,18 @@ async fn main() {
     );
     let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8787".into());
     let public_base_url =
-        std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| format!("http://localhost:8787"));
-    let jwt_secret = std::env::var("JWT_SECRET").unwrap_or_else(|_| {
-        tracing::warn!("JWT_SECRET não definido! Usando segredo temporário de desenvolvimento.");
-        "bugbrief-dev-secret-change-in-production".into()
-    });
+        std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:8787".to_string());
+
+    let jwt_secret = match std::env::var("JWT_SECRET") {
+        Ok(val) if val.trim().len() >= MIN_JWT_SECRET_BYTES => val.trim().to_string(),
+        _ => {
+            tracing::warn!(
+                "JWT_SECRET ausente ou menor que {MIN_JWT_SECRET_BYTES} bytes! Gerando segredo aleatório CSPRNG efêmero para esta execução."
+            );
+            generate_csprng_secret()
+        }
+    };
+
     let storage_dir = std::env::var("STORAGE_DIR").unwrap_or_else(|_| "./data/media".into());
     let max_upload_mb: usize = std::env::var("MAX_UPLOAD_MB")
         .ok()
@@ -46,13 +56,13 @@ async fn main() {
         .await
         .expect("Falha ao rodar migrations");
 
-    let state = Arc::new(AppState {
+    let state = Arc::new(AppState::new(
         pool,
         storage,
         jwt_secret,
-        public_base_url: public_base_url.clone(),
-        max_upload_bytes: max_upload_mb * 1024 * 1024,
-    });
+        public_base_url.clone(),
+        max_upload_mb * 1024 * 1024,
+    ));
 
     let app = build_router(state);
     let addr: SocketAddr = bind_addr.parse().expect("BIND_ADDR inválido");

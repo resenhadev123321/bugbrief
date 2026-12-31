@@ -45,11 +45,42 @@ pub fn bugbrief_home() -> Result<PathBuf, String> {
     Ok(home.join(".bugbrief"))
 }
 
+pub fn set_secure_dir_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+pub fn set_secure_file_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
 pub fn ensure_dirs(base: &Path) -> Result<(), String> {
-    fs::create_dir_all(base.join("sessions"))
+    fs::create_dir_all(base)
+        .map_err(|e| format!("Erro ao criar diretório {}: {e}", base.display()))?;
+    let sessions_dir = base.join("sessions");
+    let media_dir = base.join("media");
+    fs::create_dir_all(&sessions_dir)
         .map_err(|e| format!("Erro ao criar diretório sessions: {e}"))?;
-    fs::create_dir_all(base.join("media"))
+    fs::create_dir_all(&media_dir)
         .map_err(|e| format!("Erro ao criar diretório media: {e}"))?;
+    set_secure_dir_permissions(base);
+    set_secure_dir_permissions(&sessions_dir);
+    set_secure_dir_permissions(&media_dir);
     Ok(())
 }
 
@@ -63,6 +94,7 @@ pub fn load_config(base: &Path) -> Result<CliConfig, String> {
     if !path.exists() {
         return Ok(CliConfig::default());
     }
+    set_secure_file_permissions(&path);
     let raw = fs::read_to_string(&path).map_err(|e| format!("Erro ao ler {}: {e}", path.display()))?;
     serde_json::from_str(&raw).map_err(|e| format!("Configuração inválida em {}: {e}", path.display()))
 }
@@ -73,5 +105,6 @@ pub fn save_config(base: &Path, cfg: &CliConfig) -> Result<PathBuf, String> {
     let json = serde_json::to_string_pretty(cfg)
         .map_err(|e| format!("Erro ao serializar config: {e}"))?;
     fs::write(&path, json).map_err(|e| format!("Erro ao gravar {}: {e}", path.display()))?;
+    set_secure_file_permissions(&path);
     Ok(path)
 }

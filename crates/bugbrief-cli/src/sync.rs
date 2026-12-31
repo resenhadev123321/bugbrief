@@ -4,12 +4,72 @@ use bugbrief_core::{redact_session, BugSession, Visibility};
 use std::fs;
 use std::path::Path;
 
+pub fn is_local_or_private_lan_host(host: &str) -> bool {
+    let h = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+        return true;
+    }
+    let parts: Vec<u8> = h.split('.').filter_map(|p| p.parse::<u8>().ok()).collect();
+    if parts.len() == 4 {
+        if parts[0] == 127 || parts[0] == 10 {
+            return true;
+        }
+        if parts[0] == 192 && parts[1] == 168 {
+            return true;
+        }
+        if parts[0] == 172 && (16..=31).contains(&parts[1]) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn validate_server_url(server_url: &str, allow_insecure_http: bool) -> Result<(), String> {
+    let trimmed = server_url.trim();
+    if let Some(rest) = trimmed.strip_prefix("https://") {
+        let host_port = rest.split('/').next().unwrap_or("");
+        if host_port.is_empty() {
+            return Err("URL do servidor inválida.".to_string());
+        }
+        return Ok(());
+    }
+
+    if let Some(rest) = trimmed.strip_prefix("http://") {
+        let authority = rest.split('/').next().unwrap_or("");
+        let host = if authority.starts_with('[') {
+            authority
+                .split(']')
+                .next()
+                .unwrap_or("")
+                .trim_start_matches('[')
+        } else {
+            authority.split(':').next().unwrap_or("")
+        };
+        if host.is_empty() {
+            return Err("URL do servidor inválida.".to_string());
+        }
+        let env_allow = std::env::var("BUGBRIEF_ALLOW_INSECURE_HTTP")
+            .ok()
+            .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
+        if is_local_or_private_lan_host(host) || allow_insecure_http || env_allow {
+            return Ok(());
+        }
+        return Err(
+            "Conexão HTTP sem TLS bloqueada para proteger seu token de API em redes públicas. Use `https://...` (ou `--allow-insecure-http` apenas em ambiente controlado)."
+                .to_string(),
+        );
+    }
+
+    Err("URL do servidor deve começar com `https://` (ou `http://` apenas em localhost/LAN).".to_string())
+}
+
 pub fn sync_session_to_server(
     store: &LocalStore,
     session: &mut BugSession,
     cfg: &CliConfig,
     server_override: Option<&str>,
     token_override: Option<&str>,
+    allow_insecure_http: bool,
 ) -> Result<(), String> {
     if session.visibility == Visibility::Local {
         return Err(
@@ -31,6 +91,8 @@ pub fn sync_session_to_server(
         })?
         .trim_end_matches('/')
         .to_string();
+
+    validate_server_url(&server_url, allow_insecure_http)?;
 
     let token = token_override
         .map(str::to_string)
@@ -116,12 +178,22 @@ fn upload_media_file(
     bytes: &[u8],
 ) -> Result<String, String> {
     let boundary = format!("----BugBriefMedia{}", uuid::Uuid::new_v4().simple());
+    let safe_filename: String = filename
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\r' | '\n' | '\\'))
+        .take(120)
+        .collect();
+    let safe_mime: String = mime_type
+        .chars()
+        .filter(|c| !matches!(c, '"' | '\'' | '\r' | '\n'))
+        .take(80)
+        .collect();
     let mut body: Vec<u8> = Vec::new();
 
     body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
     body.extend_from_slice(
         format!(
-            "Content-Disposition: form-data; name=\"file\"; filename=\"{filename}\"\r\nContent-Type: {mime_type}\r\n\r\n"
+            "Content-Disposition: form-data; name=\"file\"; filename=\"{safe_filename}\"\r\nContent-Type: {safe_mime}\r\n\r\n"
         )
         .as_bytes(),
     );

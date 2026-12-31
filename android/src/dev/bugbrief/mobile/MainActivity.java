@@ -62,15 +62,29 @@ public class MainActivity extends Activity {
         ws.setJavaScriptEnabled(true);
         ws.setDomStorageEnabled(true);
         ws.setDatabaseEnabled(true);
-        ws.setAllowFileAccess(true);
+        ws.setAllowFileAccess(false);
+        ws.setAllowFileAccessFromFileURLs(false);
+        ws.setAllowUniversalAccessFromFileURLs(false);
         ws.setAllowContentAccess(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
-        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         ws.setUserAgentString(ws.getUserAgentString() + " BugBriefAndroid/0.1.0");
 
         webView.addJavascriptInterface(new AndroidBridge(), "BugBriefAndroid");
 
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+                Uri uri = request != null ? request.getUrl() : null;
+                return handleNavigation(uri);
+            }
+
+            @SuppressWarnings("deprecation")
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView view, String url) {
+                return handleNavigation(url != null ? Uri.parse(url) : null);
+            }
+
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request != null && request.isForMainFrame()) {
@@ -144,9 +158,83 @@ public class MainActivity extends Activity {
         loadInitialPage();
     }
 
+    private static boolean isPrivateOrLoopbackHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase();
+        if (h.equals("localhost") || h.equals("127.0.0.1") || h.equals("::1") || h.equals("[::1]")) {
+            return true;
+        }
+        String[] parts = h.split("\\.");
+        if (parts.length == 4) {
+            try {
+                int a = Integer.parseInt(parts[0]);
+                int b = Integer.parseInt(parts[1]);
+                int c = Integer.parseInt(parts[2]);
+                int d = Integer.parseInt(parts[3]);
+                if (a < 0 || a > 255 || b < 0 || b > 255 || c < 0 || c > 255 || d < 0 || d > 255) {
+                    return false;
+                }
+                if (a == 10 || a == 127) return true;
+                if (a == 192 && b == 168) return true;
+                if (a == 172 && b >= 16 && b <= 31) return true;
+            } catch (NumberFormatException ignored) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedServerUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
+        Uri uri = Uri.parse(rawUrl.trim());
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+        String host = uri.getHost();
+        if (host == null || host.trim().isEmpty()) return false;
+        if ("https".equals(scheme)) {
+            return true;
+        }
+        if ("http".equals(scheme)) {
+            return isPrivateOrLoopbackHost(host);
+        }
+        return false;
+    }
+
+    private boolean handleNavigation(Uri uri) {
+        if (uri == null) return true;
+        String full = uri.toString();
+        if (full.startsWith("file:///android_asset/")) {
+            return false;
+        }
+        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
+        if (!"http".equals(scheme) && !"https".equals(scheme)) {
+            // Block javascript:, file:, content:, intent:, etc.
+            return true;
+        }
+        Uri configured = Uri.parse(getServerUrl());
+        String cfgScheme = configured.getScheme() != null ? configured.getScheme().toLowerCase() : "";
+        String cfgHost = configured.getHost() != null ? configured.getHost().toLowerCase() : "";
+        int cfgPort = configured.getPort();
+        String navHost = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
+        int navPort = uri.getPort();
+        if (scheme.equals(cfgScheme) && navHost.equals(cfgHost) && navPort == cfgPort && isAllowedServerUrl(getServerUrl())) {
+            return false;
+        }
+        // Open external http/https links outside the privileged WebView bridge
+        try {
+            Intent external = new Intent(Intent.ACTION_VIEW, uri);
+            startActivity(external);
+        } catch (Exception ignored) {
+        }
+        return true;
+    }
+
     private String getServerUrl() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
-        return prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        String url = prefs.getString(KEY_SERVER_URL, DEFAULT_SERVER_URL);
+        if (!isAllowedServerUrl(url)) {
+            return DEFAULT_SERVER_URL;
+        }
+        return url;
     }
 
     private boolean isOfflineOnly() {
@@ -188,7 +276,16 @@ public class MainActivity extends Activity {
                     .setPositiveButton("Conectar", (d, w) -> {
                         String url = input.getText().toString().trim();
                         if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                            url = "http://" + url;
+                            String candidateHost = url.split("[/:]")[0];
+                            url = (isPrivateOrLoopbackHost(candidateHost) ? "http://" : "https://") + url;
+                        }
+                        if (!isAllowedServerUrl(url)) {
+                            Toast.makeText(
+                                    MainActivity.this,
+                                    "URL bloqueada por segurança: use https:// para servidores na internet (http:// só é permitido na rede Wi-Fi local).",
+                                    Toast.LENGTH_LONG
+                            ).show();
+                            return;
                         }
                         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
                                 .putString(KEY_SERVER_URL, url)

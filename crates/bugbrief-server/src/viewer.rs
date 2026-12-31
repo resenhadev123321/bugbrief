@@ -1692,8 +1692,8 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
           card.appendChild(v);
         }
         const foot = document.createElement("div"); foot.style.display = "flex"; foot.style.gap = "8px"; foot.style.flexWrap = "wrap";
-        if (item.remoteUrl) {
-          const a = document.createElement("a"); a.href = item.remoteUrl; a.className = "btn btn-primary btn-sm"; a.textContent = "Abrir e comentar";
+        if (item.remoteUrl && (String(item.remoteUrl).startsWith("/r/") || String(item.remoteUrl).startsWith("https://") || String(item.remoteUrl).startsWith("http://"))) {
+          const a = document.createElement("a"); a.href = item.remoteUrl; a.rel = "noopener noreferrer"; a.className = "btn btn-primary btn-sm"; a.textContent = "Abrir e comentar";
           foot.appendChild(a);
         }
         const del = document.createElement("button"); del.className = "btn btn-danger btn-sm"; del.textContent = "Excluir";
