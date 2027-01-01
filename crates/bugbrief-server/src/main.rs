@@ -10,6 +10,11 @@ use tracing_subscriber::EnvFilter;
 #[tokio::main]
 async fn main() {
     let _ = dotenvy::dotenv();
+    // A local NTFS project may not support private Unix permissions.
+    // Fall back to a private per-user configuration; explicit environment wins.
+    if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
+        let _ = dotenvy::from_path(std::path::PathBuf::from(home).join(".bugbrief").join(".env"));
+    }
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();

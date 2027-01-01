@@ -89,6 +89,8 @@ pub struct AppState {
     pub public_base_url: String,
     pub max_upload_bytes: usize,
     pub auth_limiter: AuthRateLimiter,
+    ai_limiter: AuthRateLimiter,
+    ai_slots: Arc<tokio::sync::Semaphore>,
 }
 
 impl AppState {
@@ -106,6 +108,8 @@ impl AppState {
             public_base_url,
             max_upload_bytes,
             auth_limiter: AuthRateLimiter::default(),
+            ai_limiter: AuthRateLimiter::default(),
+            ai_slots: Arc::new(tokio::sync::Semaphore::new(3)),
         }
     }
 }
@@ -210,6 +214,8 @@ struct CommentResponse {
     author_avatar_url: Option<String>,
     author_website: String,
     author_bio: String,
+    ai_model: Option<String>,
+    ai_question: Option<String>,
     body: String,
     video_timestamp_sec: Option<i32>,
     is_solution: bool,
@@ -467,6 +473,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/account/avatar", post(upload_avatar))
         .layer(DefaultBodyLimit::max(MAX_AVATAR_BYTES + 64 * 1024));
 
+    let ai_router = Router::new()
+        .route("/api/reports/:id/comments/ai", post(ai_chat))
+        .layer(DefaultBodyLimit::max(48 * 1024));
+
     let json_and_web_router = Router::new()
         // Health & installable PWA (PC + Mobile)
         .route("/health", get(health))
@@ -488,12 +498,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/api/auth/login", post(login))
         .route("/api/auth/password", post(change_password))
         .route("/api/auth/logout-all", post(logout_all))
+        .route("/api/auth/verify-email", post(verify_email_code))
+        .route("/api/auth/otp/resend", post(resend_code))
         .route("/api/account/me", get(get_my_profile))
         .route("/api/account/profile", patch(update_my_profile).put(update_my_profile))
         .route("/api/account/avatar", delete(delete_avatar))
         // Reports + Access Control + Community Comments API
         .route("/api/reports", post(create_report).get(list_my_reports))
-        .route("/api/reports/:id", get(get_report))
+        .route("/api/reports/:id", get(get_report).delete(delete_report))
         .route("/api/reports/:id/access", post(update_report_access))
         .route(
             "/api/reports/:id/comments",
@@ -511,6 +523,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .layer(DefaultBodyLimit::max(JSON_BODY_LIMIT_BYTES));
 
     json_and_web_router
+        .merge(ai_router)
         .merge(avatar_upload_router)
         .merge(media_upload_router)
         .fallback(not_found)
@@ -609,7 +622,7 @@ fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
 async fn verify_active_requester(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
     let auth_header = headers.get(header::AUTHORIZATION).and_then(|v| v.to_str().ok());
     let req = extract_bearer_requester(&state.jwt_secret, auth_header)?;
-    let db_ver: Option<i32> = sqlx::query_scalar("SELECT token_version FROM users WHERE id = $1")
+    let db_ver: Option<i32> = sqlx::query_scalar("SELECT token_version FROM users WHERE id = $1 AND email_verified_at IS NOT NULL")
         .bind(req.user_id)
         .fetch_optional(&state.pool)
         .await
@@ -626,6 +639,81 @@ async fn require_user(state: &AppState, headers: &HeaderMap) -> Result<Requester
     verify_active_requester(state, headers)
         .await
         .ok_or_else(|| json_error(StatusCode::UNAUTHORIZED, "Sessão inválida ou expirada. Faça login novamente."))
+}
+
+fn ai_error(status: StatusCode, code: &str, message: &str) -> Response {
+    (status, Json(serde_json::json!({"code":code,"error":message}))).into_response()
+}
+
+async fn ai_chat(
+    State(state): State<Arc<AppState>>, headers: HeaderMap,
+    Path(report_id): Path<Uuid>, Query(query): Query<InviteQuery>,
+    Json(req): Json<crate::ai::ChatRequest>,
+) -> Response {
+    use crate::ai::AiError;
+    let user = match require_user(&state, &headers).await { Ok(user) => user, Err(response) => return response };
+    let loaded = match load_and_authorize(&state, report_id, Some(&user), query.invite.as_deref()).await {
+        Ok(report) => report, Err(response) => return response,
+    };
+    // Only the owner may export a private report's summary to an external provider.
+    // Other authorized participants may invoke AI with their own explicit question.
+    let include_report = loaded.visibility == Visibility::Public || loaded.owner_id == user.user_id;
+    let question = match crate::ai::clean_question(&req.question) {
+        Ok(question) => question,
+        Err(_) => return ai_error(StatusCode::BAD_REQUEST, "invalid_input", "Pergunta muito longa."),
+    };
+    if !include_report && question.is_empty() {
+        return ai_error(StatusCode::BAD_REQUEST, "question_required", "Escreva uma pergunta. Apenas o dono pode enviar o resumo de um relatório privado à IA.");
+    }
+    let context = include_report.then_some(crate::ai::ReportContext { title: &loaded.title, session: &loaded.session });
+    let payload = match crate::ai::prepare(&req, context) {
+        Ok(payload) => payload,
+        Err(_) => return ai_error(StatusCode::BAD_REQUEST, "invalid_input", "Pergunta inválida."),
+    };
+    let key = match crate::ai::configured_key() {
+        Ok(key) => key,
+        Err(_) => return ai_error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured", "A IA não está configurada no servidor."),
+    };
+    // The global key protects the shared free quota across accounts and the per-user key prevents abuse.
+    let permit = match state.ai_slots.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => return ai_error(StatusCode::TOO_MANY_REQUESTS, "quota", "Assistente ocupado. Tente novamente em instantes."),
+    };
+    if let Err(wait) = state.ai_limiter.record(&format!("ai:user:{}", user.user_id), 3)
+        .and_then(|_| state.ai_limiter.record("ai:global", 15)) {
+        return rate_limited(wait);
+    }
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        crate::ai::chat(payload, key)
+    }).await;
+    match result {
+        Ok(Ok(reply)) => {
+            // Recheck the session and access after the potentially slow external call.
+            let active_user = match require_user(&state, &headers).await {
+                Ok(u) if u.user_id == user.user_id => u,
+                _ => return json_error(StatusCode::UNAUTHORIZED, "Sessão inválida ou expirada."),
+            };
+            if let Err(response) = load_and_authorize(&state, report_id, Some(&active_user), query.invite.as_deref()).await {
+                return response;
+            }
+            let comment_id = Uuid::new_v4();
+            let saved = sqlx::query(
+                "INSERT INTO report_comments (id, report_id, author_id, author_name, body, ai_model, ai_question)
+                 VALUES ($1, $2, $3, 'BugBrief IA', $4, $5, $6)"
+            ).bind(comment_id).bind(report_id).bind(user.user_id).bind(&reply.answer)
+                .bind(&reply.model).bind((!question.is_empty()).then_some(question.as_str()))
+                .execute(&state.pool).await;
+            match saved {
+                Ok(_) => (StatusCode::CREATED, Json(serde_json::json!({"comment_id":comment_id,"model":reply.model}))).into_response(),
+                Err(_) => ai_error(StatusCode::INTERNAL_SERVER_ERROR,"save_failed","Não foi possível publicar a resposta da IA."),
+            }
+        },
+        Ok(Err(AiError::Unconfigured)) => ai_error(StatusCode::SERVICE_UNAVAILABLE, "unconfigured", "A IA não está configurada ou a chave foi recusada."),
+        Ok(Err(AiError::Quota)) => ai_error(StatusCode::TOO_MANY_REQUESTS, "quota", "Limite dos modelos gratuitos atingido. Tente novamente mais tarde."),
+        Ok(Err(AiError::InvalidInput)) => ai_error(StatusCode::BAD_REQUEST, "invalid_input", "Pergunta inválida."),
+        _ => ai_error(StatusCode::BAD_GATEWAY, "provider", "Modelos gratuitos indisponíveis no momento. Tente novamente mais tarde."),
+    }
 }
 
 async fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
@@ -676,7 +764,7 @@ fn is_valid_email_shape(email: &str) -> bool {
     let Some((local, domain)) = email.split_once('@') else {
         return false;
     };
-    !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+    !local.is_empty() && !email.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) && !domain.contains('@') && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
 }
 
 async fn register(
@@ -730,24 +818,7 @@ async fn register(
         );
     }
 
-    let token = match sign_token_with_version(&state.jwt_secret, user_id, &email, 1, 60 * 60 * 24 * 7) {
-        Ok(t) => t,
-        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
-    };
-
-    (
-        StatusCode::CREATED,
-        Json(AuthResponse {
-            token,
-            user_id,
-            email,
-            name,
-            bio: String::new(),
-            website: String::new(),
-            avatar_url: None,
-        }),
-    )
-        .into_response()
+    start_challenge(&state,user_id,1).await.unwrap_or_else(|r|r)
 }
 
 async fn login(
@@ -767,7 +838,7 @@ async fn login(
     }
 
     let row = sqlx::query(
-        "SELECT id, name, password_hash, bio, website, avatar_storage_key, token_version
+        "SELECT id, password_hash, token_version, email_verified_at, name, bio, website, avatar_storage_key
          FROM users WHERE email = $1",
     )
     .bind(&email)
@@ -780,38 +851,129 @@ async fn login(
     };
 
     let user_id: Uuid = row.get("id");
-    let name: String = row.get("name");
     let hash: String = row.get("password_hash");
-    let bio: String = row.get("bio");
-    let website: String = row.get("website");
-    let avatar_key: Option<String> = row.get("avatar_storage_key");
-    let token_version: i32 = row.get("token_version");
+    let version: i32 = row.get("token_version");
 
     if !verify_password(&req.password, &hash) {
         return json_error(StatusCode::UNAUTHORIZED, "E-mail ou senha inválidos.");
     }
 
-    let token = match sign_token_with_version(
-        &state.jwt_secret,
-        user_id,
-        &email,
-        token_version,
-        60 * 60 * 24 * 7,
-    ) {
-        Ok(t) => t,
-        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao emitir sessão."),
+    // Established accounts use password-only login. New accounts still prove email ownership.
+    if row.get::<Option<chrono::DateTime<chrono::Utc>>, _>("email_verified_at").is_none() {
+        return start_challenge(&state, user_id, version).await.unwrap_or_else(|r| r);
+    }
+    let token = match sign_token_with_version(&state.jwt_secret, user_id, &email, version, 60 * 60 * 24 * 7) {
+        Ok(token) => token,
+        Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Falha de sessão."),
     };
-
+    let avatar_key: Option<String> = row.get("avatar_storage_key");
     Json(AuthResponse {
-        token,
-        user_id,
-        email,
-        name,
-        bio,
-        website,
+        token, user_id, email,
+        name: row.get("name"), bio: row.get("bio"), website: row.get("website"),
         avatar_url: avatar_url_for(user_id, avatar_key.as_deref()),
-    })
-    .into_response()
+    }).into_response()
+}
+
+fn auth_db_error(e: sqlx::Error) -> Response {
+    tracing::warn!("Falha de banco no fluxo de autenticação: {}", e);
+    json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao verificar autenticação.")
+}
+fn invalid_challenge() -> Response {
+    json_error(StatusCode::UNAUTHORIZED, "Verificação inválida ou expirada. Entre novamente.")
+}
+fn account_locked_response() -> Response {
+    (StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "900")],
+      Json(serde_json::json!({"error":"Muitas tentativas. Aguarde 15 minutos.","retry_after":900}))).into_response()
+}
+async fn start_challenge(state: &AppState, id: Uuid, expected_version: i32) -> Result<Response, Response> {
+    let mut tx = state.pool.begin().await.map_err(auth_db_error)?;
+    let row=sqlx::query("SELECT email,email_verified_at,token_version,COALESCE(twofa_locked_until>NOW(),FALSE) AS locked FROM users WHERE id=$1 FOR UPDATE")
+        .bind(id).fetch_optional(&mut *tx).await.map_err(auth_db_error)?.ok_or_else(invalid_challenge)?;
+    if row.get::<i32,_>("token_version") != expected_version { return Err(invalid_challenge()); }
+    if row.get::<bool,_>("locked") { return Err(account_locked_response()); }
+    let verified = row.get::<Option<chrono::DateTime<chrono::Utc>>,_>("email_verified_at").is_some();
+    if verified { return Err(invalid_challenge()); }
+    let purpose = "register";
+    let method = "email";
+    let email:String=row.get("email");
+    let token=crate::auth::generate_csprng_secret();
+    let digest=crate::twofa::challenge_hash(&token).expect("generated token");
+    let code=crate::twofa::issue_code(&mut tx,&state.jwt_secret,id,purpose).await.map_err(auth_db_error)?;
+    sqlx::query("INSERT INTO auth_challenges(user_id,token_hash,purpose,method,token_version,expires_at) VALUES($1,$2,$3,$4,$5,NOW()+INTERVAL '10 minutes') ON CONFLICT(user_id) DO UPDATE SET token_hash=EXCLUDED.token_hash,purpose=EXCLUDED.purpose,method=EXCLUDED.method,token_version=EXCLUDED.token_version,expires_at=EXCLUDED.expires_at")
+       .bind(id).bind(digest).bind(purpose).bind(method).bind(expected_version).execute(&mut *tx).await.map_err(auth_db_error)?;
+    tx.commit().await.map_err(auth_db_error)?;
+    let mut delivery_failed=false;
+    if let Some(code)=code {
+        if let Err(e)=crate::mail::send_registration_code(&email,&code).await {
+            tracing::warn!("Envio OTP falhou: {e}"); delivery_failed=true;
+        }
+    }
+    Ok((StatusCode::ACCEPTED, Json(serde_json::json!({
+        "verification_required":true,
+        "challenge":token,"method":method,"email":email,"purpose":purpose,"delivery_failed":delivery_failed
+    }))).into_response())
+}
+/// Loads the same challenge only after locking its owner; all mutations follow this order.
+async fn lock_challenge(conn: &mut sqlx::PgConnection, token: &str) -> Result<(Uuid,sqlx::postgres::PgRow,sqlx::postgres::PgRow), Response> {
+    let hash=crate::twofa::challenge_hash(token).ok_or_else(invalid_challenge)?;
+    let id:Uuid=sqlx::query_scalar("SELECT user_id FROM auth_challenges WHERE token_hash=$1 AND expires_at>NOW()")
+        .bind(&hash).fetch_optional(&mut *conn).await.map_err(auth_db_error)?.ok_or_else(invalid_challenge)?;
+    let user=sqlx::query("SELECT email,name,bio,website,avatar_storage_key,email_verified_at,token_version,COALESCE(twofa_locked_until>NOW(),FALSE) AS locked FROM users WHERE id=$1 FOR UPDATE")
+        .bind(id).fetch_optional(&mut *conn).await.map_err(auth_db_error)?.ok_or_else(invalid_challenge)?;
+    let challenge=sqlx::query("SELECT purpose,method,token_version FROM auth_challenges WHERE user_id=$1 AND token_hash=$2 AND expires_at>NOW() FOR UPDATE")
+        .bind(id).bind(hash).fetch_optional(&mut *conn).await.map_err(auth_db_error)?.ok_or_else(invalid_challenge)?;
+    if challenge.get::<i32,_>("token_version")!=user.get::<i32,_>("token_version") {return Err(invalid_challenge());}
+    let verified=user.get::<Option<chrono::DateTime<chrono::Utc>>,_>("email_verified_at").is_some();
+    let purpose:String=challenge.get("purpose"); let method:String=challenge.get("method");
+    if verified || purpose != "register" || method != "email" {return Err(invalid_challenge());}
+    if user.get::<bool,_>("locked") {return Err(account_locked_response());}
+    Ok((id,user,challenge))
+}
+#[derive(Deserialize)]
+struct VerifyCodeRequest { challenge: String, code: String }
+#[derive(Deserialize)]
+struct ResendCodeRequest { challenge: String }
+async fn verify_email_code(State(state): State<Arc<AppState>>, Json(req): Json<VerifyCodeRequest>) -> Response {
+    finish_code(&state,req).await.unwrap_or_else(|r|r)
+}
+async fn finish_code(state:&AppState, req:VerifyCodeRequest)->Result<Response,Response>{
+    if req.code.len()!=6 || !req.code.bytes().all(|b| b.is_ascii_digit()) {return Err(json_error(StatusCode::BAD_REQUEST,"Informe seis dígitos."));}
+    if crate::twofa::challenge_hash(&req.challenge).is_none(){return Err(invalid_challenge());}
+    let mut tx=state.pool.begin().await.map_err(auth_db_error)?;
+    let (id,user,challenge)=lock_challenge(&mut tx,&req.challenge).await?;
+    if challenge.get::<String,_>("purpose") != "register" { return Err(invalid_challenge()); }
+    let valid=crate::twofa::check_code(&mut tx,&state.jwt_secret,id,"register",&req.code).await.map_err(auth_db_error)?;
+    if !valid {
+        crate::twofa::failure(&mut tx,id).await.map_err(auth_db_error)?;
+        tx.commit().await.map_err(auth_db_error)?;
+        return Err(json_error(StatusCode::UNAUTHORIZED,"Código incorreto, expirado ou já utilizado."));
+    }
+    sqlx::query("DELETE FROM auth_challenges WHERE user_id=$1").bind(id).execute(&mut *tx).await.map_err(auth_db_error)?;
+    sqlx::query("UPDATE users SET email_verified_at=COALESCE(email_verified_at,NOW()),twofa_failures=0,twofa_locked_until=NULL WHERE id=$1")
+        .bind(id).execute(&mut *tx).await.map_err(auth_db_error)?;
+    let email:String=user.get("email");
+    let token=sign_token_with_version(&state.jwt_secret,id,&email,user.get("token_version"),60*60*24*7).map_err(|_|json_error(StatusCode::INTERNAL_SERVER_ERROR,"Falha de sessão."))?;
+    let avatar_key:Option<String>=user.get("avatar_storage_key");
+    let response=AuthResponse{token,user_id:id,email,name:user.get("name"),bio:user.get("bio"),website:user.get("website"),avatar_url:avatar_url_for(id,avatar_key.as_deref())};
+    tx.commit().await.map_err(auth_db_error)?;
+    Ok(Json(response).into_response())
+}
+async fn resend_code(State(state):State<Arc<AppState>>,Json(req):Json<ResendCodeRequest>)->Response {
+    async {
+        if crate::twofa::challenge_hash(&req.challenge).is_none(){return Err(invalid_challenge());}
+        let mut tx=state.pool.begin().await.map_err(auth_db_error)?;
+        let (id,user,challenge)=lock_challenge(&mut tx,&req.challenge).await?;
+        if challenge.get::<String,_>("method")!="email" {return Err(invalid_challenge());}
+        let purpose:String=challenge.get("purpose"); let email:String=user.get("email");
+        let code=crate::twofa::issue_code(&mut tx,&state.jwt_secret,id,&purpose).await.map_err(auth_db_error)?;
+        tx.commit().await.map_err(auth_db_error)?;
+        let Some(code)=code else {return Err(rate_limited(crate::twofa::RESEND_COOLDOWN_SECONDS as u64));};
+        if let Err(e)=crate::mail::send_registration_code(&email,&code).await {
+            tracing::warn!("Envio OTP falhou: {e}");
+            return Err((StatusCode::BAD_GATEWAY,Json(serde_json::json!({"error":"Não foi possível enviar o código. Confira a configuração do remetente."}))).into_response());
+        }
+        Ok(Json(serde_json::json!({"sent":true})).into_response())
+    }.await.unwrap_or_else(|r:Response|r)
 }
 
 async fn get_my_profile(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
@@ -1118,11 +1280,12 @@ async fn change_password(
     let updated_ver: Option<i32> = sqlx::query_scalar(
         "UPDATE users
          SET password_hash = $1, token_version = token_version + 1, updated_at = NOW()
-         WHERE id = $2
+         WHERE id = $2 AND token_version = $3
          RETURNING token_version",
     )
     .bind(&new_hash)
     .bind(user.user_id)
+    .bind(user.token_version)
     .fetch_optional(&state.pool)
     .await
     .ok()
@@ -1157,13 +1320,14 @@ async fn logout_all(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
         Err(resp) => return resp,
     };
 
-    let _ = sqlx::query(
+    let result = sqlx::query(
         "UPDATE users SET token_version = token_version + 1, updated_at = NOW() WHERE id = $1",
     )
     .bind(user.user_id)
     .execute(&state.pool)
     .await;
 
+    if let Err(e)=result { return auth_db_error(e); }
     Json(serde_json::json!({ "ok": true })).into_response()
 }
 
@@ -1268,7 +1432,7 @@ async fn create_report(
 }
 
 // Match each term against visible report content. Never index the access policy or invite.
-const SEARCH_CONDITION: &str = r#"
+macro_rules! search_condition { () => { r#"
     AND NOT EXISTS (
         SELECT 1 FROM unnest($1::text[]) AS terms(term)
         WHERE translate(lower(concat_ws(' ', r.id::text, r.title, r.visibility,
@@ -1281,7 +1445,7 @@ const SEARCH_CONDITION: &str = r#"
         NOT LIKE translate(lower(term), 'áàãâäéèêëíìîïóòõôöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn') ESCAPE '\'
     )
     ORDER BY r.created_at DESC LIMIT 60
-"#;
+"# }; }
 
 fn search_terms(query: ExploreQuery) -> Vec<String> {
     query.q.unwrap_or_default().split_whitespace().take(12)
@@ -1297,14 +1461,14 @@ async fn list_my_reports(
         Ok(u) => u,
         Err(resp) => return resp,
     };
-    let sql = format!(
+    let sql = concat!(
         "SELECT r.id, r.title, r.visibility, r.created_at, (r.owner_id = $2) AS is_owner
          FROM reports r
          WHERE (r.owner_id = $2 OR EXISTS (
              SELECT 1 FROM report_access ra WHERE ra.report_id = r.id AND ra.email = $3
-         )) {SEARCH_CONDITION}"
+         )) ", search_condition!()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sql)
         .bind(search_terms(query))
         .bind(user.user_id)
         .bind(&user.email)
@@ -1338,16 +1502,16 @@ async fn list_public_reports(
     State(state): State<Arc<AppState>>,
     Query(query): Query<ExploreQuery>,
 ) -> Response {
-    let sql = format!(
+    let sql = concat!(
         "SELECT r.id, r.title, r.created_at,
                 COALESCE(r.session_json->>'description', '') AS description,
                 EXISTS(SELECT 1 FROM media_assets m WHERE m.report_id = r.id AND m.mime_type LIKE 'video/%') AS has_video,
                 (SELECT COUNT(*) FROM media_assets m WHERE m.report_id = r.id) AS media_count,
                 (SELECT COUNT(*) FROM report_comments c WHERE c.report_id = r.id) AS comment_count,
                 EXISTS(SELECT 1 FROM report_comments c WHERE c.report_id = r.id AND c.is_solution = TRUE) AS has_solution
-         FROM reports r WHERE r.visibility = 'public' {SEARCH_CONDITION}"
+         FROM reports r WHERE r.visibility = 'public' ", search_condition!()
     );
-    let rows = sqlx::query(&sql)
+    let rows = sqlx::query(sql)
         .bind(search_terms(query))
         .fetch_all(&state.pool)
         .await;
@@ -1396,7 +1560,7 @@ async fn list_comments(
                 COALESCE(u.bio, '') AS author_bio,
                 COALESCE(u.website, '') AS author_website,
                 u.avatar_storage_key AS author_avatar_key,
-                c.body, c.video_timestamp_sec, c.is_solution, c.created_at
+                c.body, c.video_timestamp_sec, c.is_solution, c.created_at, c.ai_model, c.ai_question
          FROM report_comments c
          LEFT JOIN users u ON u.id = c.author_id
          WHERE c.report_id = $1
@@ -1419,14 +1583,18 @@ async fn list_comments(
             let author_id: Uuid = row.get("author_id");
             let author_avatar_key: Option<String> = row.get("author_avatar_key");
             let created_at: chrono::DateTime<chrono::Utc> = row.get("created_at");
+            let ai_model: Option<String> = row.get("ai_model");
+            let is_ai = ai_model.is_some();
             CommentResponse {
                 id: row.get("id"),
                 report_id: row.get("report_id"),
                 author_id,
-                author_name: row.get("author_name"),
-                author_avatar_url: avatar_url_for(author_id, author_avatar_key.as_deref()),
-                author_website: row.get("author_website"),
-                author_bio: row.get("author_bio"),
+                author_name: if is_ai { "BugBrief IA".into() } else { row.get("author_name") },
+                author_avatar_url: if is_ai { None } else { avatar_url_for(author_id, author_avatar_key.as_deref()) },
+                author_website: if is_ai { String::new() } else { row.get("author_website") },
+                author_bio: if is_ai { String::new() } else { row.get("author_bio") },
+                ai_model,
+                ai_question: row.get("ai_question"),
                 body: row.get("body"),
                 video_timestamp_sec: row.get("video_timestamp_sec"),
                 is_solution: row.get("is_solution"),
@@ -1524,6 +1692,8 @@ async fn create_comment(
             author_avatar_url,
             author_website,
             author_bio,
+            ai_model: None,
+            ai_question: None,
             body: clean_body,
             video_timestamp_sec: ts_sec,
             is_solution: false,
@@ -1575,6 +1745,60 @@ async fn toggle_comment_solution(
         Some(is_solution) => Json(serde_json::json!({ "ok": true, "is_solution": is_solution })).into_response(),
         None => json_error(StatusCode::NOT_FOUND, "Comentário não encontrado."),
     }
+}
+
+/// Exclui um relatório publicado. Somente o criador pode excluir.
+/// Comentários, acessos e registros de mídia saem em cascata pelas chaves estrangeiras;
+/// os arquivos de mídia são removidos do disco em seguida.
+async fn delete_report(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(report_id): Path<Uuid>,
+) -> Response {
+    let user = match require_user(&state, &headers).await {
+        Ok(u) => u,
+        Err(resp) => return resp,
+    };
+
+    let owner_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT owner_id FROM reports WHERE id = $1")
+            .bind(report_id)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+
+    let Some(owner_id) = owner_id else {
+        return json_error(StatusCode::NOT_FOUND, "Relatório não encontrado.");
+    };
+    if owner_id != user.user_id {
+        return json_error(
+            StatusCode::FORBIDDEN,
+            "Apenas o criador do relatório pode excluí-lo.",
+        );
+    }
+
+    let media_keys: Vec<String> =
+        sqlx::query_scalar("SELECT storage_key FROM media_assets WHERE report_id = $1")
+            .bind(report_id)
+            .fetch_all(&state.pool)
+            .await
+            .unwrap_or_default();
+
+    let deleted = sqlx::query("DELETE FROM reports WHERE id = $1 AND owner_id = $2")
+        .bind(report_id)
+        .bind(user.user_id)
+        .execute(&state.pool)
+        .await;
+    if deleted.is_err() {
+        return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Erro ao excluir relatório.");
+    }
+
+    for key in media_keys {
+        let _ = state.storage.delete(&key).await;
+    }
+
+    Json(serde_json::json!({ "ok": true })).into_response()
 }
 
 async fn delete_comment(
@@ -2012,12 +2236,87 @@ async fn load_and_authorize(
 mod tests {
     use super::*;
 
+    // Explicit, isolated PostgreSQL only. Never loads the real project .env.
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL via BUGBRIEF_TEST_DATABASE_URL"]
+    async fn password_login_postgres_integration() {
+        let url=std::env::var("BUGBRIEF_TEST_DATABASE_URL").expect("use disposable test database");
+        let pool=sqlx::postgres::PgPoolOptions::new().max_connections(5).connect(&url).await.unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        let state=Arc::new(AppState::new(pool.clone(),LocalMediaStorage::new("./target/auth-test-media"),crate::auth::generate_csprng_secret(),"http://localhost".into(),1024));
+        let id=Uuid::new_v4(); let email=format!("{id}@example.invalid"); let password="valid-test-password";
+        sqlx::query("INSERT INTO users(id,email,name,password_hash,email_verified_at) VALUES($1,$2,'Test',$3,NOW())")
+            .bind(id).bind(&email).bind(hash_password(password).unwrap()).execute(&pool).await.unwrap();
+        async fn json(r:Response)->(StatusCode,serde_json::Value){
+            let status=r.status();
+            let bytes=axum::body::to_bytes(r.into_body(),65536).await.unwrap();
+            (status,serde_json::from_slice(&bytes).unwrap())
+        }
+        let wrong=login(State(state.clone()),HeaderMap::new(),Json(LoginRequest{email:email.clone(),password:"wrong-password".into()})).await;
+        assert_eq!(wrong.status(),StatusCode::UNAUTHORIZED);
+        let (status,data)=json(login(State(state.clone()),HeaderMap::new(),Json(LoginRequest{email:email.clone(),password:password.into()})).await).await;
+        assert_eq!(status,StatusCode::OK);
+        assert!(data.get("challenge").is_none());
+        assert_eq!(data["email"], email);
+        let mut headers=HeaderMap::new();
+        headers.insert(header::AUTHORIZATION,HeaderValue::from_str(&format!("Bearer {}",data["token"].as_str().unwrap())).unwrap());
+        assert!(verify_active_requester(&state,&headers).await.is_some());
+        let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM auth_challenges WHERE user_id=$1").bind(id).fetch_one(&pool).await.unwrap();
+        assert_eq!(count,0);
+        sqlx::query("DELETE FROM users WHERE id=$1").bind(id).execute(&pool).await.unwrap();
+        // Unconfirmed email ownership must not be treated as verified.
+        let id=Uuid::new_v4(); let email=format!("{id}@example.invalid");
+        sqlx::query("INSERT INTO users(id,email,name,password_hash) VALUES($1,$2,'Test',$3)")
+            .bind(id).bind(&email).bind(hash_password(password).unwrap()).execute(&pool).await.unwrap();
+        let mut tx=pool.begin().await.unwrap();
+        let code=crate::twofa::issue_code(&mut tx,&state.jwt_secret,id,"register").await.unwrap().unwrap();
+        tx.commit().await.unwrap();
+        let (status,data)=json(login(State(state.clone()),HeaderMap::new(),Json(LoginRequest{email:email.clone(),password:password.into()})).await).await;
+        assert_eq!(status,StatusCode::ACCEPTED);
+        assert_eq!(data["verification_required"],true);
+        assert!(data.get("token").is_none());
+        let challenge=data["challenge"].as_str().unwrap().to_owned();
+        let (status,data)=json(finish_code(&state,VerifyCodeRequest{challenge,code}).await.unwrap()).await;
+        assert_eq!(status,StatusCode::OK);
+        assert!(crate::auth::verify_token(&state.jwt_secret,data["token"].as_str().unwrap()).is_some());
+        let (status,data)=json(login(State(state.clone()),HeaderMap::new(),Json(LoginRequest{email:email.clone(),password:password.into()})).await).await;
+        assert_eq!(status,StatusCode::OK);
+        assert!(data.get("challenge").is_none());
+        sqlx::query("DELETE FROM users WHERE id=$1").bind(id).execute(&pool).await.unwrap();
+    }
     #[test]
     fn session_configuration_requires_private_values() {
         use crate::auth::{generate_csprng_secret, valid_session_secret};
         assert!(valid_session_secret(&generate_csprng_secret()));
         assert!(!valid_session_secret("troque-por-um-segredo-aleatorio-forte"));
         assert!(!valid_session_secret("  "));
+    }
+
+    #[test]
+    fn otp_endpoints_require_a_password_proven_challenge() {
+        assert!(serde_json::from_value::<VerifyCodeRequest>(serde_json::json!({"email":"test@example.invalid","code":"123456"})).is_err());
+        assert!(serde_json::from_value::<ResendCodeRequest>(serde_json::json!({"email":"test@example.invalid","purpose":"login"})).is_err());
+    }
+    #[tokio::test]
+    async fn ai_requires_authentication_before_provider_call() {
+        let pool=sqlx::postgres::PgPoolOptions::new().connect_lazy("postgresql://test:test@127.0.0.1:1/test").unwrap();
+        let state=Arc::new(AppState::new(pool,LocalMediaStorage::new("./target/ai-test-media"),crate::auth::generate_csprng_secret(),"http://localhost".into(),1024));
+        let request=serde_json::from_value(serde_json::json!({"question":"help"})).unwrap();
+        let response=ai_chat(State(state),HeaderMap::new(),Path(Uuid::new_v4()),Query(InviteQuery{invite:None}),Json(request)).await;
+        assert_eq!(response.status(),StatusCode::UNAUTHORIZED);
+    }
+
+    #[test]
+    fn ai_assets_appear_only_in_report_comments() {
+        for html in [app_html(),explore_html()] {
+            assert!(!html.contains("data-ai-open"));
+            assert!(!html.contains("call-report-ai"));
+        }
+        let html=viewer_html(&Uuid::new_v4().to_string());
+        assert!(html.contains("call-report-ai"));
+        assert!(html.contains("/comments/ai"));
+        assert!(!html.contains(".bb-ai-dialog"));
+        assert!(!html.contains("OPENROUTER_API_KEY"));
     }
 
     #[tokio::test]

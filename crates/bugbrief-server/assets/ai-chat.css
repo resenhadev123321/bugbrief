@@ -1,0 +1,13 @@
+.report-comment-buttons { display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-left:auto; }
+.report-ai-button { color:var(--green); border-color:var(--border-strong); background:var(--green-dim); }
+.report-ai-button:hover { border-color:var(--green); background:var(--surface-hover); }
+.report-ai-status { color:var(--muted); font-size:12px; margin-top:8px; min-height:1.4em; }
+.report-ai-status:empty { display:none; }
+.report-ai-notice { color:var(--muted); font-size:11px; line-height:1.5; margin:9px 0 0; }
+.comment-item.ai-comment { border-color:var(--border-strong); border-left:3px solid var(--green); }
+.ai-comment .avatar { background:var(--green-dim); color:var(--green); }
+.ai-model-label { color:var(--green); font-size:11px; overflow-wrap:anywhere; }
+.ai-question { white-space:pre-wrap; border-left:2px solid var(--border-strong); margin:8px 0 12px; padding:4px 10px; font-size:13px; color:var(--muted); }
+.ai-question strong { display:block; color:var(--text-soft); font-size:11px; margin-bottom:4px; }
+.ai-comment-note { margin:8px 0 0; font-size:11px; color:var(--muted); }
+@media (max-width:520px) { .report-comment-buttons { width:100%; } .report-comment-buttons button { flex:1; } }

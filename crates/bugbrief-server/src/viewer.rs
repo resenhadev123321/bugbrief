@@ -45,7 +45,7 @@ pub fn manifest_json() -> &'static str {
 
 pub fn service_worker_js() -> &'static str {
     r#"
-const CACHE = 'bugbrief-pwa-v8';
+const CACHE = 'bugbrief-pwa-v13';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/app', '/explorar', '/manifest.webmanifest', '/logo-192.png'])));
   self.skipWaiting();
@@ -69,6 +69,9 @@ const LANDSCAPE: &str = include_str!("../../../android/assets/ui/landscape.js");
 const WORKSPACE_CSS: &str = include_str!("../assets/workspace.css");
 
 const FEEDBACK: &str = include_str!("../../../android/assets/ui/feedback.js");
+const AUTH_FLOW: &str = include_str!("../assets/auth-flow.js");
+const AI_CHAT: &str = include_str!("../assets/ai-chat.js");
+const AI_CSS: &str = include_str!("../assets/ai-chat.css");
 const FEEDBACK_CSS: &str = include_str!("../../../android/assets/ui/feedback.css");
 
 pub fn not_found_html() -> String {
@@ -112,6 +115,7 @@ pub fn viewer_html(report_id: &str) -> String {
   <style>
     {SHARED_CSS}
     {FEEDBACK_CSS}
+    {AI_CSS}
     {I18N_CSS}
     #report-status:empty {{ display:none; }}
     #report-status.hero .bb-state {{ background:transparent; border:0; align-items:flex-start; text-align:left; padding:0; min-height:120px; }}
@@ -186,6 +190,8 @@ pub fn viewer_html(report_id: &str) -> String {
 <body>
   {COOLICONS_SPRITE}
   <script>{FEEDBACK}</script>
+  <script>{AUTH_FLOW}</script>
+  <script>{AI_CHAT}</script>
   <div class="wrap">
     <header class="topbar">
       <div class="brand">
@@ -201,6 +207,7 @@ pub fn viewer_html(report_id: &str) -> String {
         <a href="/explorar" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-globe"/></svg> <span data-i18n="v_explore">Explorar bugs</span></a>
         <a href="/app" class="btn btn-ghost btn-sm"><svg class="ico ico-sm"><use href="#ci-arrow-left-md"/></svg> <span data-i18n="v_back">Voltar ao App</span></a>
         <button id="copy-md" class="btn btn-primary btn-sm hidden"><svg class="ico ico-sm"><use href="#ci-copy"/></svg> <span data-i18n="v_copy_md">Copiar Markdown</span></button>
+        <button id="delete-report" class="btn btn-danger btn-sm hidden"><span>Excluir relatório</span></button>
       </div>
     </header>
 
@@ -280,14 +287,19 @@ pub fn viewer_html(report_id: &str) -> String {
 
         <form id="comment-form" class="comment-form hidden">
           <label class="label" for="comment-body" data-i18n="v_comment_lbl">Escreva uma dica, pergunta ou possível solução</label>
-          <textarea id="comment-body" data-i18n-ph="v_comment_ph" placeholder="Ex.: No segundo 0:12 dá pra ver que o header Content-Type faltou na requisição..." required></textarea>
+          <textarea id="comment-body" maxlength="4000" data-i18n-ph="v_comment_ph" placeholder="Ex.: No segundo 0:12 dá pra ver que o header Content-Type faltou na requisição..." required></textarea>
           <div class="pin-row">
             <label id="pin-video-wrap" class="pin-check hidden">
               <input id="pin-video-ts" type="checkbox" />
               <span><span data-i18n="v_pin_video">Marcar momento atual do vídeo</span> (<strong id="pin-video-label" style="color:var(--green);">0:00</strong>)</span>
             </label>
-            <button type="submit" class="btn btn-primary" data-i18n="v_publish_comment">Publicar comentário</button>
+            <div class="report-comment-buttons">
+              <button type="button" id="call-report-ai" class="btn btn-ghost report-ai-button"><svg class="ico ico-sm"><use href="#ci-chat-circle"/></svg> <span data-i18n="v_call_ai">Chamar IA</span></button>
+              <button type="submit" class="btn btn-primary" data-i18n="v_publish_comment">Publicar comentário</button>
+            </div>
           </div>
+          <p class="report-ai-notice" data-i18n="v_ai_notice">Ao chamar IA, sua pergunta e, se permitido, o resumo do relatório são enviados à OpenRouter. A resposta aparece neste chat. Não envie dados confidenciais.</p>
+          <div id="report-ai-status" class="report-ai-status" role="status" aria-live="polite"></div>
         </form>
 
         <div id="comments-list" class="comment-list"></div>
@@ -300,6 +312,7 @@ pub fn viewer_html(report_id: &str) -> String {
     const REPORT_ID = "{report_id}";
     const invite = new URLSearchParams(location.search).get("invite");
     let currentMarkdown = "";
+    let currentOwnerId = null;
     let primaryVideoEl = null;
 
     function toast(msg, err) {{
@@ -327,6 +340,37 @@ pub fn viewer_html(report_id: &str) -> String {
       document.getElementById("comment-auth-box").classList.toggle("hidden", loggedIn);
       document.getElementById("comment-form").classList.toggle("hidden", !loggedIn);
     }}
+
+    async function updateOwnerActions() {{
+      const btn = document.getElementById("delete-report");
+      btn.classList.add("hidden");
+      const token = localStorage.getItem("bugbrief_token");
+      if (!token || !currentOwnerId) return;
+      try {{
+        const res = await fetch("/api/account/me", {{ headers: authHeaders() }});
+        if (!res.ok) return;
+        const me = await res.json();
+        if (me.user_id === currentOwnerId) btn.classList.remove("hidden");
+      }} catch {{
+        /* sem ação do dono se o perfil não carregar */
+      }}
+    }}
+
+    document.getElementById("delete-report").addEventListener("click", async () => {{
+      const title = document.getElementById("title").textContent;
+      if (!await feedback.confirmRemoval("report", title)) return;
+      const btn = document.getElementById("delete-report");
+      const res = await feedback.send(btn, "/api/reports/" + REPORT_ID, {{
+        method: "DELETE",
+        headers: authHeaders(),
+      }});
+      if (res?.ok) {{
+        toast("Relatório excluído.");
+        setTimeout(() => location.assign("/app"), 800);
+      }} else if (res) {{
+        toast("Erro ao excluir relatório.", true);
+      }}
+    }});
 
     async function loadReport() {{
       const qs = invite ? "?invite=" + encodeURIComponent(invite) : "";
@@ -361,6 +405,7 @@ pub fn viewer_html(report_id: &str) -> String {
         return;
       }}
       updateCommentComposerAuth();
+      updateOwnerActions();
       loadComments();
     }}
 
@@ -369,6 +414,7 @@ pub fn viewer_html(report_id: &str) -> String {
       document.getElementById("content").classList.remove("hidden");
       document.getElementById("copy-md").classList.remove("hidden");
       currentMarkdown = data.markdown || "";
+      currentOwnerId = data.owner_id;
 
       const badge = document.getElementById("vis-badge");
       badge.textContent = data.visibility === "private" ? "Privado (restrito)" : "Público";
@@ -480,7 +526,7 @@ pub fn viewer_html(report_id: &str) -> String {
 
       for (const c of comments) {{
         const item = document.createElement("div");
-        item.className = "comment-item" + (c.is_solution ? " solution" : "");
+        item.className = "comment-item" + (c.is_solution ? " solution" : "") + (c.ai_model ? " ai-comment" : "");
 
         const head = document.createElement("div");
         head.className = "comment-head";
@@ -496,7 +542,7 @@ pub fn viewer_html(report_id: &str) -> String {
           im.alt = c.author_name || "Avatar";
           av.appendChild(im);
         }} else {{
-          av.textContent = (c.author_name || "?").trim().charAt(0).toUpperCase() || "?";
+          av.textContent = c.ai_model ? "IA" : ((c.author_name || "?").trim().charAt(0).toUpperCase() || "?");
         }}
         left.appendChild(av);
 
@@ -505,6 +551,12 @@ pub fn viewer_html(report_id: &str) -> String {
         author.textContent = c.author_name;
         if (c.author_bio) author.title = c.author_bio;
         left.appendChild(author);
+        if (c.ai_model) {{
+          const model = document.createElement("span");
+          model.className = "badge ai-model-label";
+          model.textContent = c.ai_model;
+          left.appendChild(model);
+        }}
 
         if (c.author_website && (String(c.author_website).startsWith("https://") || String(c.author_website).startsWith("http://"))) {{
           const siteLink = document.createElement("a");
@@ -553,10 +605,24 @@ pub fn viewer_html(report_id: &str) -> String {
         head.append(left, dt);
         item.appendChild(head);
 
+        if (c.ai_model && c.ai_question) {{
+          const question = document.createElement("div");
+          question.className = "ai-question";
+          const label = document.createElement("strong");
+          label.textContent = bbAi.text("question");
+          question.append(label, document.createTextNode(c.ai_question));
+          item.appendChild(question);
+        }}
         const body = document.createElement("p");
         body.className = "comment-body";
         body.textContent = c.body;
         item.appendChild(body);
+        if (c.ai_model) {{
+          const note = document.createElement("p");
+          note.className = "ai-comment-note";
+          note.textContent = bbAi.text("generated");
+          item.appendChild(note);
+        }}
 
         if (c.can_mark_solution || c.can_delete) {{
           const acts = document.createElement("div");
@@ -636,8 +702,10 @@ pub fn viewer_html(report_id: &str) -> String {
         }}),
       }});
       if (!res || res.status === 429) return;
-      const data = await res.json();
-      if (!res.ok) {{ toast(data.error || "Falha de autenticação", true); return; }}
+      document.getElementById("c-pass").value = "";
+      let data;
+      try {{ data = await bbAuth.complete(res, await res.json()); }} catch (err) {{ toast(err.message, true); return; }}
+      if (!data) return;
       localStorage.setItem("bugbrief_token", data.token);
       localStorage.setItem("bugbrief_email", data.email);
       updateCommentComposerAuth();
@@ -658,11 +726,12 @@ pub fn viewer_html(report_id: &str) -> String {
         }})
       }});
       if (!res || res.status === 429) return;
-      const data = await res.json();
-      if (!res.ok) {{
-        document.getElementById("gate-error").textContent = data.error || "Falha no login";
-        return;
+      document.getElementById("password").value = "";
+      let data;
+      try {{ data = await bbAuth.complete(res, await res.json()); }} catch (err) {{
+        document.getElementById("gate-error").textContent = err.message; return;
       }}
+      if (!data) return;
       localStorage.setItem("bugbrief_token", data.token);
       localStorage.setItem("bugbrief_email", data.email);
       loadReport();
@@ -673,6 +742,7 @@ pub fn viewer_html(report_id: &str) -> String {
       toast("Markdown copiado para a área de transferência!");
     }});
 
+    bbAi.bind({{ reportId: REPORT_ID, invite, onPublished: loadComments }});
     loadReport();
   </script>
   <script>{LANDSCAPE}</script>
@@ -690,6 +760,7 @@ pub fn explore_html() -> &'static str {
             .replace("__SHARED_CSS__", SHARED_CSS)
             .replace("__FEEDBACK_CSS__", FEEDBACK_CSS)
             .replace("__FEEDBACK__", FEEDBACK)
+            .replace("__AUTH_FLOW__", AUTH_FLOW)
             .replace("__LANDSCAPE__", LANDSCAPE)
             .replace("__I18N_CSS__", I18N_CSS)
             .replace("__I18N_SCRIPT__", I18N_SCRIPT)
@@ -753,6 +824,7 @@ const EXPLORE_HTML_TEMPLATE: &str = r##"<!doctype html>
 <body>
   __COOLICONS__
   <script>__FEEDBACK__</script>
+  <script>__AUTH_FLOW__</script>
   <div class="wrap">
     <header class="topbar">
       <div class="brand">
@@ -915,6 +987,7 @@ pub fn app_html() -> &'static str {
             .replace("__SHARED_CSS__", SHARED_CSS)
             .replace("__FEEDBACK_CSS__", FEEDBACK_CSS)
             .replace("__FEEDBACK__", FEEDBACK)
+            .replace("__AUTH_FLOW__", AUTH_FLOW)
             .replace("__LANDSCAPE__", LANDSCAPE)
             .replace("__I18N_CSS__", I18N_CSS)
             .replace("__I18N_SCRIPT__", I18N_SCRIPT)
@@ -1058,6 +1131,7 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
 <body>
   __COOLICONS__
   <script>__FEEDBACK__</script>
+  <script>__AUTH_FLOW__</script>
   <div class="shell">
     <aside class="sidebar" id="sidebar">
       <div>
@@ -1928,9 +2002,11 @@ const APP_HTML_TEMPLATE: &str = r##"<!doctype html>
         body: JSON.stringify(payload),
       });
       if (!res || res.status === 429) return;
-      const data = await res.json();
-      if (!res.ok) { toast(data.error || "Falha de autenticação", true); return; }
-
+      document.getElementById("auth-pass").value = "";
+      document.getElementById("auth-pass-confirm").value = "";
+      let data;
+      try { data = await bbAuth.complete(res, await res.json()); } catch (err) { toast(err.message, true); return; }
+      if (!data) return;
       localStorage.setItem("bugbrief_token", data.token);
       saveLocalProfile({
         user_id: data.user_id,

@@ -79,7 +79,7 @@ pub fn verify_dummy_password(password: &str) {
         hash_password("bugbrief-dummy-timing-equalizer-password").expect("valid dummy hash")
     });
     let clamped = if password.len() > MAX_PASSWORD_BYTES {
-        &password[..MAX_PASSWORD_BYTES]
+        "oversized-invalid-password"
     } else {
         password
     };
@@ -184,6 +184,7 @@ mod tests {
     #[test]
     fn rejects_oversized_passwords_to_prevent_argon2_dos() {
         let huge = "A".repeat(MAX_PASSWORD_BYTES + 1);
+        verify_dummy_password(&format!("{}é", "a".repeat(MAX_PASSWORD_BYTES-1)));
         assert!(hash_password(&huge).is_err());
         let valid_hash = hash_password("SenhaValida123!").unwrap();
         assert!(!verify_password(&huge, &valid_hash));

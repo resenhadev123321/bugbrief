@@ -22,15 +22,15 @@ Quando houver uma versão superior com o arquivo correspondente ao sistema, o ap
 
 Para distribuir novas versões, incremente `workspace.package.version` em `Cargo.toml`, alinhe `versionName` e incremente `versionCode` no manifesto Android, compile as plataformas e publique uma release estável `vX.Y.Z` no GitHub com os nomes gerados pelos scripts. Não reutilize tags de versões anteriores para distribuir atualizações.
 
-## Downloads (Release `v0.1.1`)
+## Downloads (Release `v0.1.2`)
 
-Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.1):
+Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.2):
 
 | Plataforma | Arquivo | Observação |
 |---|---|---|
-| **Linux (64-bit)** | [`BugBrief_0.1.1_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
-| **Windows (64-bit)** | [`BugBrief_0.1.1_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
-| **Android (7.0–15)** | [`BugBrief_0.1.1_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_android.apk) | Modo online (Neon/comunidade) + modo offline local |
+| **Linux (64-bit)** | [`BugBrief_0.1.2_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.2/BugBrief_0.1.2_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
+| **Windows (64-bit)** | [`BugBrief_0.1.2_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.2/BugBrief_0.1.2_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.2/BugBrief_0.1.2_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
+| **Android (7.0–15)** | [`BugBrief_0.1.2_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.2/BugBrief_0.1.2_android.apk) | Modo online (Neon/comunidade) + modo offline local |
 
 ---
 
@@ -40,9 +40,9 @@ Reportar bugs bem costuma ser lento e frustrante: lembrar passos de reprodução
 
 O **BugBrief** elimina esse atrito fechando o ciclo completo — **capturar → revisar → exportar ou compartilhar com vídeo** — em um único ecossistema nativo construído em **Rust**:
 
-- **App Desktop Linux (`BugBrief_0.1.1_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor local embutido (`127.0.0.1` por padrão) e zero terminal.
-- **App Desktop Windows (`BugBrief_0.1.1_windows_x64.exe` / `.zip`)** — executável nativo GUI (Edge WebView2, sem janela preta de CMD) com ícone `.ico` embutido.
-- **App Celular Android (`BugBrief_0.1.1_android.apk`)** — funciona **100% offline** no aparelho (salvando vídeos e explicações localmente) ou conectado ao seu servidor BugBrief para enviar ao **Neon** e participar da comunidade.
+- **App Desktop Linux (`BugBrief_0.1.2_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor local embutido (`127.0.0.1` por padrão) e zero terminal.
+- **App Desktop Windows (`BugBrief_0.1.2_windows_x64.exe` / `.zip`)** — executável nativo GUI (Edge WebView2, sem janela preta de CMD) com ícone `.ico` embutido.
+- **App Celular Android (`BugBrief_0.1.2_android.apk`)** — funciona **100% offline** no aparelho (salvando vídeos e explicações localmente) ou conectado ao seu servidor BugBrief para enviar ao **Neon** e participar da comunidade.
 - **Tradução integrada (7 idiomas + detecção automática por país)** — Português (`PT`), English (`EN`), Español (`ES`), Français (`FR`), Deutsch (`DE`), Italiano (`IT`) e 日本語 (`JA`) nas 3 versões do app.
 - **CLI (`bugbrief`)** — salva sessões em **SQLite local** (`~/.bugbrief/bugbrief.db`) e espelha em `~/.bugbrief/sessions/*.json`, com exportação para GitHub Issues, Discord (`≤ 2000` chars + anexo `.md`) e Markdown genérico.
 - **Servidor & Comunidade (`bugbrief-server`)** — backend **Axum + Neon PostgreSQL** com controle de acesso estrito (`local` / `private` / `public`), streaming de vídeo **HTTP 206 Range**, página pública de busca **`/explorar`** e **comentários da comunidade com marcação de segundo no vídeo e selo de solução**.
@@ -98,9 +98,9 @@ bugbrief/
 ├── app/tauri-config/                      # Configuração complementar para empacotamento desktop/mobile
 ├── scripts/
 │   ├── build-all.sh                       # Testes completos do workspace + build release CLI & Server
-│   ├── build-appimage.sh                  # Gera target/BugBrief_0.1.1_amd64.AppImage
-│   ├── build-windows.sh                   # Gera target/BugBrief_0.1.1_windows_x64.exe e .zip (cargo-xwin)
-│   └── build-apk.sh                       # Gera e assina target/BugBrief_0.1.1_android.apk
+│   ├── build-appimage.sh                  # Gera target/BugBrief_0.1.2_amd64.AppImage
+│   ├── build-windows.sh                   # Gera target/BugBrief_0.1.2_windows_x64.exe e .zip (cargo-xwin)
+│   └── build-apk.sh                       # Gera e assina target/BugBrief_0.1.2_android.apk
 └── tests/
     └── fixtures/sample-session.json       # Fixture de sessão para validação de templates e redaction
 ```
@@ -174,11 +174,11 @@ Instale uma cópia confiável de `appimagetool` no PATH ou defina `APPIMAGETOOL`
 
 ```bash
 ./scripts/build-appimage.sh
-# Gera: target/BugBrief_0.1.1_amd64.AppImage
+# Gera: target/BugBrief_0.1.2_amd64.AppImage
 ```
 
 Dê duplo clique no `.AppImage` — ele sobe o servidor local seguro em `127.0.0.1:8787`, conecta ao seu Neon e abre a janela nativa (compatível com **Wayland** e **X11**).
-> Para permitir que o seu celular Android conecte ao app Desktop via Wi-Fi local, inicie com `BUGBRIEF_ALLOW_LAN=1 ./BugBrief_0.1.1_amd64.AppImage`.
+> Para permitir que o seu celular Android conecte ao app Desktop via Wi-Fi local, inicie com `BUGBRIEF_ALLOW_LAN=1 ./BugBrief_0.1.2_amd64.AppImage`.
 
 ### 2. App Desktop Windows (`x64`)
 
@@ -187,8 +187,8 @@ Pré-requisitos de cross-compilation no Linux: `rustup target add x86_64-pc-wind
 ```bash
 ./scripts/build-windows.sh
 # Gera:
-#   target/BugBrief_0.1.1_windows_x64.exe
-#   target/BugBrief_0.1.1_windows_x64.zip (portátil com LEIA-ME.txt e .env.example)
+#   target/BugBrief_0.1.2_windows_x64.exe
+#   target/BugBrief_0.1.2_windows_x64.zip (portátil com LEIA-ME.txt e .env.example)
 ```
 
 No Windows 10/11, coloque seu `.env` ao lado do `BugBrief.exe` e dê duplo clique (usa o Edge WebView2 nativo, sem abrir terminal CMD).
@@ -203,7 +203,7 @@ Pré-requisitos: Android SDK (`platforms/android-35`, `build-tools/35.0.0`) e JD
 
 ```bash
 ./scripts/build-apk.sh
-# Gera e assina (v2+v3): target/BugBrief_0.1.1_android.apk
+# Gera e assina (v2+v3): target/BugBrief_0.1.2_android.apk
 ```
 
 - Transfira o `.apk` para o celular Android e instale.
@@ -342,3 +342,63 @@ _Gerado por BugBrief_
 
 - Ícones de interface: **Coolicons** (Kryston Schwarze, licença MIT), embutidos como SVG *offline*.
 - Projeto licenciado sob **MIT**.
+
+## Chamar IA no chat do relatório (OpenRouter)
+
+O botão **Chamar IA** aparece ao lado de **Publicar comentário** no chat de cada
+relatório. Escreva uma pergunta (opcional quando o resumo puder ser enviado) e
+clique no botão. A resposta é publicada no próprio chat como comentário
+identificado como BugBrief IA, com o nome do modelo e, se houver, a pergunta
+que motivou a resposta. Não há diálogo separado, botão de nova conversa ou
+histórico de conversa enviado ao modelo. É necessário estar autenticado e
+conectado ao servidor; o modo Android offline não faz chamadas de IA.
+
+A chamada exige acesso ao relatório. O título, a descrição e os resultados
+esperado e observado são enviados apenas para relatórios públicos ou quando
+o dono de um relatório privado chama a IA. Nos relatórios privados, outros
+participantes autorizados podem enviar exclusivamente a pergunta que digitaram.
+Não são anexados automaticamente logs, arquivos, links de acesso, comentários
+anteriores nem outros dados de contexto. O texto enviado é filtrado para ocultar
+segredos reconhecíveis. A resposta fica visível para quem tem acesso ao relatório.
+Não envie dados confidenciais; revise as respostas antes de aplicar sugestões.
+
+Configure `OPENROUTER_API_KEY` no ambiente privado do servidor ou
+`OPENROUTER_API_KEY_FILE` apontando para um arquivo de chave protegido (0600 no
+Linux). Nunca inclua a credencial em instaladores, código JavaScript ou Git.
+O backend usa apenas `openrouter/free`, com filtro de preço zero e sem plugins
+pagos nem fallback para modelos pagos. A OpenRouter seleciona automaticamente o
+modelo gratuito disponível. A cota é compartilhada; o servidor limita a 3
+solicitações por minuto por conta, 15 por minuto globalmente por instância e 3
+solicitações simultâneas.
+
+A migration 0008 adiciona ao chat existente os metadados da pergunta e do modelo
+usado pela IA, sem criar outra tabela de conversas.
+
+## Login por senha e confirmação inicial de e-mail (Resend)
+
+Contas com e-mail confirmado entram diretamente com e-mail e senha, sem segundo
+fator por e-mail ou aplicativo autenticador. A confirmação inicial de propriedade
+do e-mail continua obrigatória no cadastro para proteger convites privados
+vinculados ao endereço. Contas ainda não confirmadas completam essa confirmação
+ao entrar novamente. O código tem validade de dez minutos e reenvio com intervalo
+mínimo de 60 segundos; cinco erros consecutivos bloqueiam a confirmação por 15 minutos.
+
+Configure no ambiente do servidor, nunca nos clientes públicos:
+
+- `RESEND_API_KEY`: chave da conta Resend com permissão de envio.
+- `RESEND_FROM`: endereço de um domínio verificado no painel do Resend.
+- `RESEND_ALLOW_TEST_SENDER=false`: habilite somente para testes locais com o remetente de teste.
+
+O endereço `*.pages.dev` não permite configurar os registros DNS de autenticação
+exigidos pelo Resend. Sem um remetente configurado, a confirmação de novas contas
+pode falhar, mas o login de contas confirmadas não depende de e-mail.
+
+A migration 0007 elimina desafios de segundo fator e os segredos do autenticador,
+revogando sessões de contas que usavam TOTP. Faça backup seguro antes de aplicar.
+Não é necessário configurar a antiga chave de criptografia TOTP. Mantenha o
+`JWT_SECRET` e as credenciais do banco e do remetente exclusivamente no servidor.
+Use HTTPS no servidor público.
+
+A compilação atual requer Rust 1.94 ou superior (SQLx 0.9); o Dockerfile usa
+Rust 1.94 em Debian Bookworm. A atualização de dependências também inclui
+rusqlite 0.41, tao 0.37 e wry 0.57.
