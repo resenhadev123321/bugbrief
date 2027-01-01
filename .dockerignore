@@ -1,0 +1,17 @@
+**
+!Cargo.toml
+!Cargo.lock
+!crates/
+!crates/**
+!assets/
+!assets/**
+!android/
+!android/assets/
+!android/assets/ui/
+!android/assets/ui/**
+**/.env*
+**/*.jks
+**/*.keystore
+**/*.pem
+**/*.key
+**/*.db

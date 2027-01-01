@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "bugbrief-cli"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "bugbrief-core",
  "chrono",
@@ -302,7 +302,7 @@ dependencies = [
 
 [[package]]
 name = "bugbrief-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "percent-encoding",
  "regex",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "bugbrief-desktop"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "axum",
  "bugbrief-server",
@@ -327,7 +327,7 @@ dependencies = [
 
 [[package]]
 name = "bugbrief-server"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "axum",

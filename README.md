@@ -14,6 +14,14 @@
 
 ---
 
+## Atualizações pelo GitHub
+
+O aplicativo nativo verifica automaticamente a release estável mais recente do repositório oficial ao iniciar e periodicamente enquanto aberto (a cada 30 minutos). Em **Configurações → Atualizações**, consulte a versão instalada ou verifique manualmente. No Android offline, o botão aparece na interface local; a consulta requer internet, mas não exige conta nem token.
+
+Quando houver uma versão superior com o arquivo correspondente ao sistema, o app mostra a opção de download. O arquivo oficial é aberto no navegador para instalação autorizada pelo usuário; o aplicativo não executa binários ou substitui arquivos silenciosamente. O Android também exige a assinatura compatível do APK para atualizar a instalação existente.
+
+Para distribuir novas versões, incremente `workspace.package.version` em `Cargo.toml`, alinhe `versionName` e incremente `versionCode` no manifesto Android, compile as plataformas e publique uma release estável `vX.Y.Z` no GitHub com os nomes gerados pelos scripts. Não reutilize tags de versões anteriores para distribuir atualizações.
+
 ## Downloads (Release `v0.1.0`)
 
 Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.0):
@@ -112,12 +120,12 @@ bugbrief/
   - **Segredos criptográficos CSPRNG (256 bits) & revogação real de sessões:** remoção de qualquer fallback estático de `JWT_SECRET`, geração via `OsRng`, controle de `token_version` no Neon (alterar senha ou clicar em *Encerrar todas as sessões* revoga imediatamente tokens antigos).
   - **Proteção de autenticação anti-spoofing:** rate limiting por conta + IP em `/api/auth/login`, `/api/auth/register` e `/api/auth/password` (`429 Too Many Requests`, resistente a falsificação de `X-Forwarded-For`), limite de tamanho de senha contra DoS de CPU no Argon2id e verificação dummy para mitigar enumeração de e-mails por tempo de resposta.
   - **Sanitização de perfil (Nome, Bio e Site):** validação estrita de URLs (`https://`/`http://`, bloqueando `javascript:`, `data:` e credenciais embutidas), redaction automática na bio e renderização segura sem `innerHTML`.
-  - **Headers HTTP & CORS restrito:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (impede vazamento de `?invite=` via header `Referer`), `Permissions-Policy`, `CSP` e CORS restrito a origens autorizadas (`PUBLIC_BASE_URL`, loopback e `CORS_ORIGINS`).
+  - **Headers HTTP & CORS restrito:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` (impede vazamento de `?invite=` via header `Referer`), `Permissions-Policy`, `CSP` e CORS restrito a origens autorizadas (`PUBLIC_BASE_URL` e lista explícita em `CORS_ORIGINS`).
   - **Higiene de banco e limites de payload:** erros internos do PostgreSQL/SQLx nunca vazam para o cliente; wildcards `LIKE` são escapados; payloads JSON são limitados a 2 MiB (mantendo `MAX_UPLOAD_MB` apenas na rota multipart de mídia).
 - **Hardening Desktop, CLI, Android e Docker:**
   - **Desktop (Linux/Windows):** servidor embutido faz bind apenas em **`127.0.0.1`** por padrão (expondo na LAN somente se `BUGBRIEF_ALLOW_LAN=1` for definido explicitamente) e persiste segredo único por máquina em `~/.bugbrief/jwt_secret` (`0600`).
   - **CLI (`bugbrief`):** permissões `0700`/`0600` em `~/.bugbrief`, `config.json`, `bugbrief.db` e `sessions/*.json`; validação anti-*path traversal* em IDs de sessão; exigência de `https://` para servidores fora de `localhost`/LAN e validação de domínio oficial em webhooks do Discord.
-  - **Android (`.apk`):** `android:allowBackup="false"`, `setAllowFileAccess(false)`, bloqueio de mixed content (`MIXED_CONTENT_NEVER_ALLOW`), exigência de `https://` fora da rede Wi-Fi local e isolamento de navegação na `WebView` para que links externos abram no navegador do sistema sem acesso à ponte `@JavascriptInterface`.
+  - **Android (`.apk`):** `android:allowBackup="false"`, `setAllowFileAccess(false)`, bloqueio de mixed content (`MIXED_CONTENT_NEVER_ALLOW`), exigência de `https://` fora da rede Wi-Fi local e ações nativas limitadas à página principal do servidor configurado ou à interface local, sem expor objetos Java às páginas.
   - **Docker:** execução sob usuário de sistema não-root (`UID 10001`).
 
 ---
@@ -134,9 +142,10 @@ bugbrief/
    Exemplo de `.env`:
    ```env
    DATABASE_URL=postgresql://USER:PASSWORD@ep-seu-projeto.aws.neon.tech/neondb?sslmode=require
-   BIND_ADDR=0.0.0.0:8787
+   BIND_ADDR=127.0.0.1:8787
    PUBLIC_BASE_URL=http://localhost:8787
-   JWT_SECRET=gere-com-openssl-rand-hex-32
+   # Preencha com a saída de openssl rand -hex 32
+   JWT_SECRET=
    STORAGE_DIR=./data/media
    MAX_UPLOAD_MB=100
    ```
@@ -147,7 +156,9 @@ bugbrief/
 
 ### Opção 100% Self-Hosted (Docker na rede interna)
 
-Se quiser rodar na intranet/VPN sem banco em nuvem:
+No perfil `local-db`, deixe `DATABASE_URL` vazia e defina `POSTGRES_PASSWORD` e `JWT_SECRET` no `.env` com valores independentes gerados por `openssl rand -hex 32`. Para volumes existentes, use a senha atual do PostgreSQL. Alterar apenas o arquivo não troca a senha no banco. A troca da chave JWT invalida as sessões existentes.
+
+O Compose publica o app apenas em `127.0.0.1:8787` por padrão e mantém a porta do banco dentro da rede Docker. Para acesso pela intranet, configure o IP de publicação em `BUGBRIEF_PUBLISH_ADDR`, ajuste `PUBLIC_BASE_URL` e use HTTPS. Para clientes web em outras origens, defina `CORS_ORIGINS` com origens completas separadas por vírgula, incluindo a porta quando necessária.
 
 ```bash
 docker compose --profile local-db up --build
@@ -159,13 +170,15 @@ docker compose --profile local-db up --build
 
 ### 1. App Desktop Linux (`.AppImage`)
 
+Instale uma cópia confiável de `appimagetool` no PATH ou defina `APPIMAGETOOL` com seu caminho. Para empacotar sem rede, use `APPIMAGE_RUNTIME` com um runtime tipo 2 x86-64 previamente validado e instale `mksquashfs`. O script não baixa nem executa ferramentas automaticamente da internet.
+
 ```bash
 ./scripts/build-appimage.sh
-# Gera: target/BugBrief_0.1.0_amd64.AppImage
+# Gera: target/BugBrief_0.1.1_amd64.AppImage
 ```
 
 Dê duplo clique no `.AppImage` — ele sobe o servidor local seguro em `127.0.0.1:8787`, conecta ao seu Neon e abre a janela nativa (compatível com **Wayland** e **X11**).
-> Para permitir que o seu celular Android conecte ao app Desktop via Wi-Fi local, inicie com `BUGBRIEF_ALLOW_LAN=1 ./BugBrief_0.1.0_amd64.AppImage`.
+> Para permitir que o seu celular Android conecte ao app Desktop via Wi-Fi local, inicie com `BUGBRIEF_ALLOW_LAN=1 ./BugBrief_0.1.1_amd64.AppImage`.
 
 ### 2. App Desktop Windows (`x64`)
 
@@ -174,19 +187,23 @@ Pré-requisitos de cross-compilation no Linux: `rustup target add x86_64-pc-wind
 ```bash
 ./scripts/build-windows.sh
 # Gera:
-#   target/BugBrief_0.1.0_windows_x64.exe
-#   target/BugBrief_0.1.0_windows_x64.zip (portátil com LEIA-ME.txt e .env.example)
+#   target/BugBrief_0.1.1_windows_x64.exe
+#   target/BugBrief_0.1.1_windows_x64.zip (portátil com LEIA-ME.txt e .env.example)
 ```
 
 No Windows 10/11, coloque seu `.env` ao lado do `BugBrief.exe` e dê duplo clique (usa o Edge WebView2 nativo, sem abrir terminal CMD).
 
 ### 3. App Celular Android (`.apk`)
 
+O app inicia no modo local se nenhum servidor foi escolhido. Use **Servidor** para informar a origem HTTPS. HTTP local só deve ser configurado explicitamente em uma rede de testes confiável.
+
+Para assinar, use a chave original em `~/.bugbrief/bugbrief-android.jks` ou indique seu caminho em `ANDROID_KEYSTORE`. O script solicita a senha sem eco. Em CI, forneça `ANDROID_KEYSTORE_PASS` por um gerenciador de segredos. A criação de uma chave exige `ANDROID_CREATE_KEYSTORE=1` e destina-se apenas a um aplicativo novo. Se a senha anterior era a padrão, faça backup seguro e altere a senha da chave existente com as ferramentas do JDK, preservando o certificado.
+
 Pré-requisitos: Android SDK (`platforms/android-35`, `build-tools/35.0.0`) e JDK 11+.
 
 ```bash
 ./scripts/build-apk.sh
-# Gera e assina (v2+v3): target/BugBrief_0.1.0_android.apk
+# Gera e assina (v2+v3): target/BugBrief_0.1.1_android.apk
 ```
 
 - Transfira o `.apk` para o celular Android e instale.

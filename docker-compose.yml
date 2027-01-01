@@ -4,15 +4,17 @@ services:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "8787:8787"
+      - "${BUGBRIEF_PUBLISH_ADDR:-127.0.0.1}:8787:8787"
     environment:
       # Use sua DATABASE_URL do Neon OU o Postgres local abaixo (profile `local-db`)
-      DATABASE_URL: ${DATABASE_URL:-postgresql://bugbrief:bugbrief@postgres:5432/bugbrief}
+      DATABASE_URL: ${DATABASE_URL:-postgresql://bugbrief:${POSTGRES_PASSWORD}@postgres:5432/bugbrief}
       BIND_ADDR: 0.0.0.0:8787
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8787}
-      JWT_SECRET: ${JWT_SECRET:-troque-em-producao}
+      JWT_SECRET: ${JWT_SECRET:?Configure JWT_SECRET no .env}
       STORAGE_DIR: /data/media
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - bugbrief_media:/data/media
 
@@ -22,10 +24,8 @@ services:
     profiles: ["local-db"]
     environment:
       POSTGRES_USER: bugbrief
-      POSTGRES_PASSWORD: bugbrief
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
       POSTGRES_DB: bugbrief
-    ports:
-      - "5432:5432"
     volumes:
       - bugbrief_pg:/var/lib/postgresql/data
 
