@@ -2,6 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Versão inválida"; exit 1; }
 NDK_LLVM_BIN="${NDK_LLVM_BIN:-$HOME/Android/Sdk/ndk/27.2.12479018/toolchains/llvm/prebuilt/linux-x86_64/bin}"
 SHIM_DIR="$ROOT_DIR/target/win-llvm-shims"
 
@@ -20,10 +22,10 @@ if [ -L "$HOME/.cache/cargo-xwin/clang-cl" ] && [ ! -e "$HOME/.cache/cargo-xwin/
 fi
 
 echo "==> 1. Compilando BugBrief para Windows x64 (x86_64-pc-windows-msvc via cargo-xwin)..."
-cargo xwin build --release --target x86_64-pc-windows-msvc -p bugbrief-desktop --manifest-path "$ROOT_DIR/Cargo.toml"
+cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p bugbrief-desktop --manifest-path "$ROOT_DIR/Cargo.toml"
 
 EXE_SRC="$ROOT_DIR/target/x86_64-pc-windows-msvc/release/bugbrief-desktop.exe"
-EXE_OUT="$ROOT_DIR/target/BugBrief_0.1.0_windows_x64.exe"
+EXE_OUT="$ROOT_DIR/target/BugBrief_${VERSION}_windows_x64.exe"
 cp -f "$EXE_SRC" "$EXE_OUT"
 
 echo "==> 2. Empacotando versão portátil Windows (.zip)..."
@@ -44,7 +46,7 @@ BugBrief — Versão Windows (64-bit)
      busca pública (/explorar) e comentários da comunidade.
 EOF
 
-ZIP_OUT="$ROOT_DIR/target/BugBrief_0.1.0_windows_x64.zip"
+ZIP_OUT="$ROOT_DIR/target/BugBrief_${VERSION}_windows_x64.zip"
 rm -f "$ZIP_OUT"
 python3 - "$WIN_STAGE" "$ZIP_OUT" <<'PY'
 import os, sys, zipfile

@@ -2,9 +2,13 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Versão inválida"; exit 1; }
 ANDROID_DIR="$ROOT_DIR/android"
 BUILD_DIR="$ROOT_DIR/target/android-build"
-OUT_APK="$ROOT_DIR/target/BugBrief_0.1.0_android.apk"
+OUT_APK="$ROOT_DIR/target/BugBrief_${VERSION}_android.apk"
+ANDROID_VERSION="$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' "$ANDROID_DIR/AndroidManifest.xml" | head -n1)"
+[[ "$ANDROID_VERSION" == "$VERSION" ]] || { echo "versionName do Android deve corresponder a $VERSION"; exit 1; }
 
 ANDROID_SDK="${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}"
 BUILD_TOOLS="$ANDROID_SDK/build-tools/35.0.0"
@@ -17,7 +21,23 @@ fi
 
 KEYSTORE="${ANDROID_KEYSTORE:-$HOME/.bugbrief/bugbrief-android.jks}"
 KEY_ALIAS="${ANDROID_KEY_ALIAS:-bugbrief}"
-KEY_PASS="${ANDROID_KEYSTORE_PASS:-bugbrief123}"
+umask 077
+if [[ ! -f "$KEYSTORE" && "${ANDROID_CREATE_KEYSTORE:-0}" != 1 ]]; then
+  echo "Keystore ausente. Restaure a chave de assinatura original ou use ANDROID_CREATE_KEYSTORE=1 apenas para um aplicativo novo." >&2
+  exit 1
+fi
+if [[ -z "${ANDROID_KEYSTORE_PASS:-}" ]]; then
+  if [[ ! -t 0 ]]; then
+    echo "Configure ANDROID_KEYSTORE_PASS pelo gerenciador de segredos." >&2
+    exit 1
+  fi
+  read -rs -p 'Senha do keystore Android: ' ANDROID_KEYSTORE_PASS
+  echo
+fi
+: "${ANDROID_KEYSTORE_PASS:?Senha do keystore obrigatória}"
+# Avoid exporting signing credentials to build tools and passing them in argv.
+signing_password="$ANDROID_KEYSTORE_PASS"
+unset ANDROID_KEYSTORE_PASS
 
 echo "==> 1. Gerando ícones Android mipmap (arredondados) + logo em assets..."
 python3 - "$ROOT_DIR" <<'PY'
@@ -85,25 +105,33 @@ echo "==> 6. Alinhando APK (zipalign)..."
 
 echo "==> 7. Assinando APK (apksigner)..."
 mkdir -p "$(dirname "$KEYSTORE")"
-chmod 700 "$(dirname "$KEYSTORE")" || true
 if [ ! -f "$KEYSTORE" ]; then
-  keytool -genkeypair -v \
+  if (( ${#signing_password} < 16 )); then
+    echo "Use pelo menos 16 caracteres para a nova senha." >&2
+    exit 1
+  fi
+  ANDROID_KEYSTORE_PASS="$signing_password" keytool -genkeypair -v \
     -keystore "$KEYSTORE" \
     -alias "$KEY_ALIAS" \
     -keyalg RSA -keysize 2048 -validity 10000 \
-    -storepass "$KEY_PASS" -keypass "$KEY_PASS" \
+    -storepass:env ANDROID_KEYSTORE_PASS -keypass:env ANDROID_KEYSTORE_PASS \
     -dname "CN=BugBrief, OU=Mobile, O=BugBrief, L=Brasil, S=SP, C=BR"
 fi
-chmod 600 "$KEYSTORE" || true
 
-"$BUILD_TOOLS/apksigner" sign \
+
+ANDROID_KEYSTORE_PASS="$signing_password" "$BUILD_TOOLS/apksigner" sign \
   --ks "$KEYSTORE" \
   --ks-key-alias "$KEY_ALIAS" \
-  --ks-pass "pass:$KEY_PASS" \
-  --key-pass "pass:$KEY_PASS" \
-  --out "$OUT_APK" \
+  --ks-pass env:ANDROID_KEYSTORE_PASS \
+  --key-pass env:ANDROID_KEYSTORE_PASS \
+  --out "$BUILD_DIR/signed.apk" \
   "$BUILD_DIR/aligned.apk"
 
-"$BUILD_TOOLS/apksigner" verify --verbose "$OUT_APK" | head -n 10
+unset signing_password
+"$BUILD_TOOLS/apksigner" verify --verbose "$BUILD_DIR/signed.apk"
+mv -f "$BUILD_DIR/signed.apk" "$OUT_APK"
+if [[ -f "$BUILD_DIR/signed.apk.idsig" ]]; then
+  mv -f "$BUILD_DIR/signed.apk.idsig" "$OUT_APK.idsig"
+fi
 ls -lh "$OUT_APK"
 echo "✅ APK Android gerado e assinado com sucesso: $OUT_APK"

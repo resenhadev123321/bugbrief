@@ -22,15 +22,15 @@ Quando houver uma versão superior com o arquivo correspondente ao sistema, o ap
 
 Para distribuir novas versões, incremente `workspace.package.version` em `Cargo.toml`, alinhe `versionName` e incremente `versionCode` no manifesto Android, compile as plataformas e publique uma release estável `vX.Y.Z` no GitHub com os nomes gerados pelos scripts. Não reutilize tags de versões anteriores para distribuir atualizações.
 
-## Downloads (Release `v0.1.0`)
+## Downloads (Release `v0.1.1`)
 
-Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.0):
+Baixe a versão pronta para o seu sistema em [**Releases**](https://github.com/resenhadev123321/bugbrief/releases/tag/v0.1.1):
 
 | Plataforma | Arquivo | Observação |
 |---|---|---|
-| **Linux (64-bit)** | [`BugBrief_0.1.0_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
-| **Windows (64-bit)** | [`BugBrief_0.1.0_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
-| **Android (7.0–15)** | [`BugBrief_0.1.0_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.0/BugBrief_0.1.0_android.apk) | Modo online (Neon/comunidade) + modo offline local |
+| **Linux (64-bit)** | [`BugBrief_0.1.1_amd64.AppImage`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_amd64.AppImage) | App nativo GTK/WebKit2GTK (Wayland e X11) |
+| **Windows (64-bit)** | [`BugBrief_0.1.1_windows_x64.exe`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_windows_x64.exe) / [`.zip`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_windows_x64.zip) | Executável GUI nativo (Edge WebView2, sem CMD) |
+| **Android (7.0–15)** | [`BugBrief_0.1.1_android.apk`](https://github.com/resenhadev123321/bugbrief/releases/download/v0.1.1/BugBrief_0.1.1_android.apk) | Modo online (Neon/comunidade) + modo offline local |
 
 ---
 
@@ -40,9 +40,9 @@ Reportar bugs bem costuma ser lento e frustrante: lembrar passos de reprodução
 
 O **BugBrief** elimina esse atrito fechando o ciclo completo — **capturar → revisar → exportar ou compartilhar com vídeo** — em um único ecossistema nativo construído em **Rust**:
 
-- **App Desktop Linux (`BugBrief_0.1.0_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor local embutido (`127.0.0.1` por padrão) e zero terminal.
-- **App Desktop Windows (`BugBrief_0.1.0_windows_x64.exe` / `.zip`)** — executável nativo GUI (Edge WebView2, sem janela preta de CMD) com ícone `.ico` embutido.
-- **App Celular Android (`BugBrief_0.1.0_android.apk`)** — funciona **100% offline** no aparelho (salvando vídeos e explicações localmente) ou conectado ao seu servidor BugBrief para enviar ao **Neon** e participar da comunidade.
+- **App Desktop Linux (`BugBrief_0.1.1_amd64.AppImage`)** — janela nativa (GTK / WebKit2GTK) com servidor local embutido (`127.0.0.1` por padrão) e zero terminal.
+- **App Desktop Windows (`BugBrief_0.1.1_windows_x64.exe` / `.zip`)** — executável nativo GUI (Edge WebView2, sem janela preta de CMD) com ícone `.ico` embutido.
+- **App Celular Android (`BugBrief_0.1.1_android.apk`)** — funciona **100% offline** no aparelho (salvando vídeos e explicações localmente) ou conectado ao seu servidor BugBrief para enviar ao **Neon** e participar da comunidade.
 - **Tradução integrada (7 idiomas + detecção automática por país)** — Português (`PT`), English (`EN`), Español (`ES`), Français (`FR`), Deutsch (`DE`), Italiano (`IT`) e 日本語 (`JA`) nas 3 versões do app.
 - **CLI (`bugbrief`)** — salva sessões em **SQLite local** (`~/.bugbrief/bugbrief.db`) e espelha em `~/.bugbrief/sessions/*.json`, com exportação para GitHub Issues, Discord (`≤ 2000` chars + anexo `.md`) e Markdown genérico.
 - **Servidor & Comunidade (`bugbrief-server`)** — backend **Axum + Neon PostgreSQL** com controle de acesso estrito (`local` / `private` / `public`), streaming de vídeo **HTTP 206 Range**, página pública de busca **`/explorar`** e **comentários da comunidade com marcação de segundo no vídeo e selo de solução**.
@@ -98,9 +98,9 @@ bugbrief/
 ├── app/tauri-config/                      # Configuração complementar para empacotamento desktop/mobile
 ├── scripts/
 │   ├── build-all.sh                       # Testes completos do workspace + build release CLI & Server
-│   ├── build-appimage.sh                  # Gera target/BugBrief_0.1.0_amd64.AppImage
-│   ├── build-windows.sh                   # Gera target/BugBrief_0.1.0_windows_x64.exe e .zip (cargo-xwin)
-│   └── build-apk.sh                       # Gera e assina target/BugBrief_0.1.0_android.apk
+│   ├── build-appimage.sh                  # Gera target/BugBrief_0.1.1_amd64.AppImage
+│   ├── build-windows.sh                   # Gera target/BugBrief_0.1.1_windows_x64.exe e .zip (cargo-xwin)
+│   └── build-apk.sh                       # Gera e assina target/BugBrief_0.1.1_android.apk
 └── tests/
     └── fixtures/sample-session.json       # Fixture de sessão para validação de templates e redaction
 ```

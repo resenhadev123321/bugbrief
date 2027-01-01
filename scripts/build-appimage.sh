@@ -2,12 +2,14 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+VERSION="$(sed -n 's/^version = "\([0-9][0-9.]*\)"$/\1/p' "$ROOT_DIR/Cargo.toml" | head -n1)"
+[[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Versão inválida"; exit 1; }
 APPDIR="$ROOT_DIR/target/BugBrief.AppDir"
-OUT_APPIMAGE="$ROOT_DIR/target/BugBrief_0.1.0_amd64.AppImage"
-APPIMAGETOOL="${APPIMAGETOOL:-/tmp/appimagetool-x86_64.AppImage}"
+OUT_APPIMAGE="$ROOT_DIR/target/BugBrief_${VERSION}_amd64.AppImage"
+APPIMAGETOOL="${APPIMAGETOOL:-$(command -v appimagetool || true)}"
 
 echo "==> 1. Compilando binário nativo bugbrief-desktop (release)..."
-cargo build --release -p bugbrief-desktop --manifest-path "$ROOT_DIR/Cargo.toml"
+cargo build --locked --release -p bugbrief-desktop --manifest-path "$ROOT_DIR/Cargo.toml"
 
 echo "==> 2. Preparando estrutura AppDir..."
 rm -rf "$APPDIR"
@@ -42,14 +44,24 @@ exec "$HERE/usr/bin/bugbrief-desktop" "$@"
 EOF
 chmod +x "$APPDIR/AppRun"
 
-if [ ! -x "$APPIMAGETOOL" ]; then
-  echo "==> 3. Baixando appimagetool..."
-  curl -fsSL -o "$APPIMAGETOOL" \
-    "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage"
-  chmod +x "$APPIMAGETOOL"
+# Use a locally provisioned tool or an explicitly supplied type-2 runtime.
+# No network downloads or execution of tools from a shared temporary directory.
+if [[ -n "${APPIMAGE_RUNTIME:-}" ]]; then
+  test -f "$APPIMAGE_RUNTIME"
+  stage="$(mktemp -d "$ROOT_DIR/target/appimage.XXXXXXXX")"
+  trap 'rm -rf "$stage"' EXIT
+  mksquashfs "$APPDIR" "$stage/root.squashfs" -noappend -all-root -no-xattrs -comp xz -no-progress
+  cat "$APPIMAGE_RUNTIME" "$stage/root.squashfs" > "$stage/BugBrief.AppImage"
+  mv -f "$stage/BugBrief.AppImage" "$OUT_APPIMAGE"
+elif [[ -n "$APPIMAGETOOL" && -x "$APPIMAGETOOL" ]]; then
+  if [[ "$APPIMAGETOOL" == *.AppImage ]]; then
+    ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT_APPIMAGE"
+  else
+    ARCH=x86_64 "$APPIMAGETOOL" "$APPDIR" "$OUT_APPIMAGE"
+  fi
+else
+  echo "Instale appimagetool ou configure APPIMAGE_RUNTIME para um runtime x86_64 confiável." >&2
+  exit 1
 fi
-
-echo "==> 4. Gerando $OUT_APPIMAGE ..."
-ARCH=x86_64 "$APPIMAGETOOL" --appimage-extract-and-run "$APPDIR" "$OUT_APPIMAGE"
 chmod +x "$OUT_APPIMAGE"
-echo "✅ AppImage gerado com sucesso: $OUT_APPIMAGE"
+echo "AppImage gerado em $OUT_APPIMAGE"

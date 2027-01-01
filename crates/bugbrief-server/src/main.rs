@@ -1,5 +1,5 @@
 use bugbrief_server::{
-    auth::{generate_csprng_secret, MIN_JWT_SECRET_BYTES},
+    auth::{generate_csprng_secret, valid_session_secret},
     build_router, AppState, LocalMediaStorage,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -17,15 +17,15 @@ async fn main() {
     let database_url = std::env::var("DATABASE_URL").expect(
         "DATABASE_URL é obrigatório (ex.: postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require)",
     );
-    let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "0.0.0.0:8787".into());
+    let bind_addr = std::env::var("BIND_ADDR").unwrap_or_else(|_| "127.0.0.1:8787".into());
     let public_base_url =
         std::env::var("PUBLIC_BASE_URL").unwrap_or_else(|_| "http://localhost:8787".to_string());
 
     let jwt_secret = match std::env::var("JWT_SECRET") {
-        Ok(val) if val.trim().len() >= MIN_JWT_SECRET_BYTES => val.trim().to_string(),
+        Ok(val) if valid_session_secret(&val) => val.trim().to_string(),
         _ => {
             tracing::warn!(
-                "JWT_SECRET ausente ou menor que {MIN_JWT_SECRET_BYTES} bytes! Gerando segredo aleatório CSPRNG efêmero para esta execução."
+                "JWT_SECRET ausente ou inválido! Gerando segredo aleatório CSPRNG efêmero para esta execução."
             );
             generate_csprng_secret()
         }

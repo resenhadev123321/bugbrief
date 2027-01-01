@@ -45,14 +45,14 @@ pub fn manifest_json() -> &'static str {
 
 pub fn service_worker_js() -> &'static str {
     r#"
-const CACHE = 'bugbrief-pwa-v7';
+const CACHE = 'bugbrief-pwa-v8';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/app', '/explorar', '/manifest.webmanifest', '/logo-192.png'])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
   e.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+    caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith("bugbrief-pwa-") && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });

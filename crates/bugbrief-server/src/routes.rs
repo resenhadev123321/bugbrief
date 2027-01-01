@@ -60,12 +60,15 @@ impl AuthRateLimiter {
         let mut map = self.buckets.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
 
-        // Release inactive buckets once the table grows.
-        if map.len() > 2048 {
+        // Bound the number of distinct rate-limit keys.
+        if map.len() >= 4096 && !map.contains_key(key) {
             map.retain(|_, hits| {
                 hits.retain(|t| now.duration_since(*t) < RATE_WINDOW);
                 !hits.is_empty()
             });
+            if map.len() >= 4096 {
+                return Err(RATE_WINDOW.as_secs());
+            }
         }
 
         let hits = map.entry(key.to_string()).or_default();
@@ -238,11 +241,7 @@ struct ReportResponse {
 }
 
 fn build_cors_layer(public_base_url: &str) -> CorsLayer {
-    let mut allowed: Vec<String> = vec![
-        public_base_url.trim_end_matches('/').to_string(),
-        "http://localhost:8787".to_string(),
-        "http://127.0.0.1:8787".to_string(),
-    ];
+    let mut allowed = vec![public_base_url.trim_end_matches('/').to_string()];
     if let Ok(extra) = std::env::var("CORS_ORIGINS") {
         for item in extra.split(',').map(str::trim).filter(|s| !s.is_empty()) {
             allowed.push(item.trim_end_matches('/').to_string());
@@ -254,10 +253,9 @@ fn build_cors_layer(public_base_url: &str) -> CorsLayer {
             let Ok(orig_str) = origin.to_str() else {
                 return false;
             };
-            let norm = orig_str.trim_end_matches('/');
-            allowed.iter().any(|a| a.eq_ignore_ascii_case(norm))
-                || norm.starts_with("http://127.0.0.1:")
-                || norm.starts_with("http://localhost:")
+            let norm = orig_str;
+            (norm.starts_with("https://") || norm.starts_with("http://"))
+                && allowed.iter().any(|a| a.eq_ignore_ascii_case(norm))
         }))
         .allow_methods([
             Method::GET,
@@ -277,7 +275,14 @@ fn build_cors_layer(public_base_url: &str) -> CorsLayer {
 }
 
 async fn security_headers_middleware(req: Request, next: Next) -> Response {
+    let private = req.uri().path().starts_with("/api/")
+        || req.uri().path().starts_with("/r/")
+        || req.headers().contains_key(header::AUTHORIZATION)
+        || req.uri().query().is_some();
     let mut resp = next.run(req).await;
+    if private {
+        resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+    }
     let headers = resp.headers_mut();
     headers.insert(
         header::X_CONTENT_TYPE_OPTIONS,
@@ -509,8 +514,8 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(avatar_upload_router)
         .merge(media_upload_router)
         .fallback(not_found)
-        .layer(middleware::from_fn(security_headers_middleware))
         .layer(cors)
+        .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
 }
 
@@ -522,12 +527,26 @@ async fn health() -> Json<serde_json::Value> {
     }))
 }
 
-async fn app_page() -> Html<&'static str> {
-    Html(app_html())
+// Only static, trusted UI templates (plus a parsed UUID) go through this function.
+// User-provided report data is loaded separately as JSON.
+fn ui_response(template: &str) -> Response {
+    let nonce = crate::auth::generate_csprng_secret();
+    let html = template.replace("<script>", &format!(r#"<script nonce="{nonce}">"#));
+    let policy = format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob:; media-src 'self' blob: data:; font-src 'self'; \
+         connect-src 'self' https://api.github.com; worker-src 'self'; manifest-src 'self'; \
+         frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+    );
+    ([(header::CONTENT_SECURITY_POLICY, policy)], Html(html)).into_response()
 }
 
-async fn explore_page() -> Html<&'static str> {
-    Html(explore_html())
+async fn app_page() -> Response {
+    ui_response(app_html())
+}
+
+async fn explore_page() -> Response {
+    ui_response(explore_html())
 }
 
 async fn pwa_manifest() -> impl IntoResponse {
@@ -568,18 +587,23 @@ async fn not_found(uri: axum::http::Uri) -> Response {
     if uri.path().starts_with("/api/") || uri.path() == "/api" {
         return json_error(StatusCode::NOT_FOUND, "Rota não encontrada.");
     }
-    (StatusCode::NOT_FOUND, Html(crate::viewer::not_found_html())).into_response()
+    (StatusCode::NOT_FOUND, ui_response(&crate::viewer::not_found_html())).into_response()
 }
 
 async fn report_viewer_page(Path(id): Path<String>) -> Response {
     match Uuid::parse_str(&id) {
-        Ok(id) => Html(viewer_html(&id.to_string())).into_response(),
-        Err(_) => (StatusCode::NOT_FOUND, Html(crate::viewer::not_found_html())).into_response(),
+        Ok(id) => ui_response(&viewer_html(&id.to_string())),
+        Err(_) => (StatusCode::NOT_FOUND, ui_response(&crate::viewer::not_found_html())).into_response(),
     }
 }
 
 fn json_error(status: StatusCode, msg: impl Into<String>) -> Response {
-    (status, Json(serde_json::json!({ "error": msg.into() }))).into_response()
+    let message = if status.is_server_error() {
+        "Erro interno do servidor.".to_string()
+    } else {
+        msg.into()
+    };
+    (status, Json(serde_json::json!({ "error": message }))).into_response()
 }
 
 async fn verify_active_requester(state: &AppState, headers: &HeaderMap) -> Option<Requester> {
@@ -610,6 +634,7 @@ async fn optional_user(state: &AppState, headers: &HeaderMap) -> Option<Requeste
 
 fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: &str, account_key: &str) -> Result<(), u64> {
     // Always enforce a per-account bucket so rotating spoofed X-Forwarded-For headers cannot bypass rate limiting.
+    let account_key = if account_key.len() > 254 { "invalid" } else { account_key };
     let acct_bucket = format!("{scope}:acct:{account_key}");
     limiter.record(&acct_bucket, AUTH_MAX_ATTEMPTS_PER_WINDOW)?;
     let trust_proxy = std::env::var("TRUST_PROXY")
@@ -626,6 +651,9 @@ fn check_auth_rate_limit(limiter: &AuthRateLimiter, headers: &HeaderMap, scope: 
     } else {
         "direct"
     };
+    let ip = ip.parse::<std::net::IpAddr>()
+        .map(|addr| addr.to_string())
+        .unwrap_or_else(|_| "direct".into());
     let ip_bucket = format!("{scope}:ip:{ip}:{account_key}");
     limiter.record(&ip_bucket, AUTH_MAX_ATTEMPTS_PER_WINDOW)
 }
@@ -1983,6 +2011,43 @@ async fn load_and_authorize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_configuration_requires_private_values() {
+        use crate::auth::{generate_csprng_secret, valid_session_secret};
+        assert!(valid_session_secret(&generate_csprng_secret()));
+        assert!(!valid_session_secret("troque-por-um-segredo-aleatorio-forte"));
+        assert!(!valid_session_secret("  "));
+    }
+
+    #[tokio::test]
+    async fn ui_scripts_match_each_response_policy() {
+        let mut nonces = std::collections::HashSet::new();
+        for response in [
+            app_page().await,
+            app_page().await,
+            explore_page().await,
+            report_viewer_page(Path(Uuid::new_v4().to_string())).await,
+            not_found("/missing".parse().unwrap()).await,
+        ] {
+            let policy = response.headers()[header::CONTENT_SECURITY_POLICY].to_str().unwrap();
+            let nonce = policy.split("script-src 'nonce-").nth(1).unwrap().split('\'').next().unwrap().to_owned();
+            assert!(nonces.insert(nonce.clone()));
+            let bytes = axum::body::to_bytes(response.into_body(), 2 * 1024 * 1024).await.unwrap();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            let count = html.matches("<script").count();
+            assert!(count > 0);
+            assert_eq!(html.matches(&format!(r#"<script nonce="{nonce}">"#)).count(), count);
+        }
+    }
+
+    #[tokio::test]
+    async fn internal_errors_return_a_generic_message() {
+        let response = json_error(StatusCode::INTERNAL_SERVER_ERROR, "internal detail");
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        let payload: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(payload["error"], "Erro interno do servidor.");
+    }
 
     #[test]
     fn blocks_xss_mime_types_on_media_uploads() {

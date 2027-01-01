@@ -1,7 +1,7 @@
 #![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
 
 use bugbrief_server::{
-    auth::{generate_csprng_secret, MIN_JWT_SECRET_BYTES},
+    auth::{generate_csprng_secret, valid_session_secret},
     build_router, AppState, LocalMediaStorage,
 };
 use sqlx::postgres::PgPoolOptions;
@@ -56,7 +56,7 @@ fn default_storage_dir() -> PathBuf {
 /// `~/.bugbrief/jwt_secret` (mode 0600 on Unix), never falling back to a hardcoded secret.
 fn resolve_desktop_jwt_secret() -> String {
     if let Ok(val) = std::env::var("JWT_SECRET") {
-        if val.trim().len() >= MIN_JWT_SECRET_BYTES {
+        if valid_session_secret(&val) {
             return val.trim().to_string();
         }
     }
@@ -72,13 +72,21 @@ fn resolve_desktop_jwt_secret() -> String {
 
         let secret_file = base.join("jwt_secret");
         if let Ok(existing) = fs::read_to_string(&secret_file) {
-            if existing.trim().len() >= MIN_JWT_SECRET_BYTES {
+            if valid_session_secret(&existing) {
                 return existing.trim().to_string();
             }
         }
 
         let generated = generate_csprng_secret();
-        if fs::write(&secret_file, &generated).is_ok() {
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        use std::io::Write;
+        if options.open(&secret_file).and_then(|mut file| file.write_all(generated.as_bytes())).is_ok() {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
@@ -207,17 +215,12 @@ fn main() {
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
 
-    let target_url = if std::net::TcpStream::connect("127.0.0.1:8787").is_ok() {
-        "http://127.0.0.1:8787/app".to_string()
-    } else {
-        match spawn_embedded_server() {
-            Ok(url) => url,
-            Err(err) => {
-                eprintln!("BugBrief Desktop: {err}");
-                std::process::exit(1);
-            }
-        }
-    };
+    // Only open a listener that this instance actually bound.
+    let target_url = spawn_embedded_server().unwrap_or_else(|err| {
+        eprintln!("BugBrief Desktop: {err}");
+        std::process::exit(1);
+    });
+    let origin = target_url.trim_end_matches("/app").to_owned();
 
     let event_loop = EventLoop::new();
     let window = WindowBuilder::new()
@@ -226,6 +229,15 @@ fn main() {
         .with_min_inner_size(LogicalSize::new(760.0, 560.0))
         .build(&event_loop)
         .expect("Falha ao criar janela do BugBrief");
+
+    // The updater uses the installed native build version, not the server's version.
+    let platform = if cfg!(target_os = "windows") { "windows" } else { "linux" };
+    let update_script = format!(
+        "{}\nif (location.origin === '{origin}' && location.pathname === '/app') window.BugBriefUpdater.mount({{version:'{}',platform:'{}'}});",
+        include_str!("../../../android/assets/ui/updater.js"),
+        env!("CARGO_PKG_VERSION"),
+        platform
+    );
 
     #[cfg(target_os = "linux")]
     let _webview = {
@@ -236,6 +248,8 @@ fn main() {
             .expect("Falha ao obter container GTK da janela");
         WebViewBuilder::new()
             .with_url(&target_url)
+            .with_initialization_script(&update_script)
+            .with_navigation_handler(move |url| handle_update_navigation(&origin, url))
             .build_gtk(vbox)
             .expect("Falha ao inicializar WebView GTK")
     };
@@ -243,6 +257,8 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let _webview = WebViewBuilder::new()
         .with_url(&target_url)
+        .with_initialization_script(&update_script)
+        .with_navigation_handler(move |url| handle_update_navigation(&origin, url))
         .build(&window)
         .expect("Falha ao inicializar WebView");
 
@@ -256,4 +272,66 @@ fn main() {
             *control_flow = ControlFlow::Exit;
         }
     });
+}
+
+fn official_release_path(path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    let Some(tag) = parts.get(1) else { return false };
+    let version = tag.strip_prefix('v').unwrap_or(tag);
+    let segments: Vec<_> = version.split('.').collect();
+    if segments.len() != 3 || !segments.iter().all(|s| {
+        !s.is_empty() && s.len() <= 9 && s.bytes().all(|b| b.is_ascii_digit())
+            && (s.len() == 1 || !s.starts_with('0'))
+    }) {
+        return false;
+    }
+    let suffix = if cfg!(target_os = "windows") { "windows_x64.exe" } else { "amd64.AppImage" };
+    match parts.as_slice() {
+        ["tag", _] => true,
+        ["download", _, file] => *file == format!("BugBrief_{version}_{suffix}"),
+        _ => false,
+    }
+}
+
+fn handle_update_navigation(origin: &str, url: String) -> bool {
+    if url.strip_prefix(origin).is_some_and(|rest| rest.starts_with('/')) {
+        return true;
+    }
+    // Only official release links are forwarded by this integration. No shell
+    // interpretation or arbitrary command execution, even for hostile pages.
+    const PREFIX: &str = "https://github.com/resenhadev123321/bugbrief/releases/";
+    if let Some(path) = url.strip_prefix(PREFIX) {
+        if official_release_path(path) {
+            #[cfg(target_os = "windows")]
+            let result = std::process::Command::new("explorer.exe").arg(&url).spawn();
+            #[cfg(not(target_os = "windows"))]
+            let result = std::process::Command::new("xdg-open").arg(&url).spawn();
+            if result.is_err() {
+                tracing::warn!("Não foi possível abrir a atualização no navegador");
+            }
+            return false;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn release_links_match_the_platform_and_version() {
+        let suffix = if cfg!(target_os = "windows") { "windows_x64.exe" } else { "amd64.AppImage" };
+        assert!(official_release_path("tag/v0.2.0"));
+        assert!(official_release_path(&format!("download/v0.2.0/BugBrief_0.2.0_{suffix}")));
+        assert!(!official_release_path("tag/preview"));
+        assert!(!official_release_path("download/v0.2.0/other.zip"));
+    }
+
+    #[test]
+    fn desktop_keeps_navigation_on_its_embedded_server() {
+        let origin = "http://127.0.0.1:8787";
+        assert!(handle_update_navigation(origin, format!("{origin}/explorar")));
+        assert!(!handle_update_navigation(origin, "https://example.org/app".into()));
+    }
 }

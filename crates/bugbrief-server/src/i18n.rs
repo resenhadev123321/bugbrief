@@ -919,26 +919,38 @@ pub const I18N_SCRIPT: &str = r##"
     },
   };
 
+  const supported = (code) => Object.prototype.hasOwnProperty.call(DICT, code);
+  const locales = () => navigator.languages?.length ? navigator.languages : [navigator.language || "pt-BR"];
+  let sessionPref = "auto";
+
   function detectAutoLang() {
-    const nav = (navigator.language || "pt-BR").toLowerCase();
-    const base = nav.split("-")[0];
-    return DICT[base] ? base : "en";
+    const match = locales().map(locale => locale.toLowerCase().split("-")[0]).find(supported);
+    return match || "en";
   }
 
   function detectCountryTag() {
-    const nav = (navigator.language || "pt-BR").toUpperCase();
-    const parts = nav.split("-");
-    return parts[1] || parts[0] || "BR";
+    const locale = locales()[0] || "pt-BR";
+    try {
+      return new Intl.Locale(locale).maximize().region || "—";
+    } catch {
+      return locale.split("-").find((part, i) => i > 0 && /^[A-Za-z]{2}$/.test(part))?.toUpperCase() || "—";
+    }
   }
 
   function getSavedPref() {
-    return localStorage.getItem("bugbrief_lang") || "auto";
+    let pref = sessionPref;
+    try { pref = localStorage.getItem("bugbrief_lang") || sessionPref; } catch {}
+    return pref === "auto" || supported(pref) ? pref : "auto";
+  }
+
+  function savePref(pref) {
+    sessionPref = pref;
+    try { localStorage.setItem("bugbrief_lang", pref); } catch {}
   }
 
   function getActiveLang() {
     const pref = getSavedPref();
-    if (pref === "auto") return detectAutoLang();
-    return DICT[pref] ? pref : "pt";
+    return pref === "auto" ? detectAutoLang() : pref;
   }
 
   window.bbT = function (key) {
@@ -984,6 +996,7 @@ pub const I18N_SCRIPT: &str = r##"
 
       const autoBtn = document.createElement("button");
       autoBtn.type = "button";
+      autoBtn.setAttribute("aria-pressed", String(pref === "auto"));
       autoBtn.className = "lang-auto" + (pref === "auto" ? " active" : "");
       const autoLbl = document.createElement("span");
       autoLbl.textContent = window.bbT("auto_label") + " (" + country + ")";
@@ -992,7 +1005,7 @@ pub const I18N_SCRIPT: &str = r##"
         autoBtn.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24" width="14" height="14"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 12l4.95 4.95L19.557 6.343"/></svg>');
       }
       autoBtn.addEventListener("click", () => {
-        localStorage.setItem("bugbrief_lang", "auto");
+        savePref("auto");
         menu.classList.add("hidden");
         applyTranslations();
         host.querySelector(".lang-trigger").focus();
@@ -1008,13 +1021,14 @@ pub const I18N_SCRIPT: &str = r##"
         opt.type = "button";
         const isSel = pref === l.code || (pref === "auto" && active === l.code);
         opt.className = "lang-opt" + (isSel ? " active" : "");
+        opt.setAttribute("aria-pressed", String(pref === l.code));
         opt.innerHTML =
           '<span>' + l.label + '</span>' +
           '<span style="display:inline-flex;align-items:center;gap:6px;"><span class="lang-code">' + l.tag + '</span>' +
           (isSel ? '<svg viewBox="0 0 24 24" width="14" height="14"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="m4 12l4.95 4.95L19.557 6.343"/></svg>' : '') +
           '</span>';
         opt.addEventListener("click", () => {
-          localStorage.setItem("bugbrief_lang", l.code);
+          savePref(l.code);
           menu.classList.add("hidden");
           applyTranslations();
           host.querySelector(".lang-trigger").focus();
@@ -1051,6 +1065,7 @@ pub const I18N_SCRIPT: &str = r##"
     open.previousElementSibling.focus();
   }, true);
 
+  window.addEventListener("languagechange", applyTranslations);
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", applyTranslations);
   } else {

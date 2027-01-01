@@ -19,6 +19,12 @@ pub const MAX_PASSWORD_BYTES: usize = 128;
 pub const MIN_PASSWORD_CHARS: usize = 8;
 pub const MIN_JWT_SECRET_BYTES: usize = 32;
 
+/// Do not use the former public example as a signing key on upgraded installs.
+pub fn valid_session_secret(raw: &str) -> bool {
+    let key = raw.trim();
+    key.len() >= MIN_JWT_SECRET_BYTES && key != "troque-por-um-segredo-aleatorio-forte"
+}
+
 fn default_token_version() -> i32 {
     1
 }

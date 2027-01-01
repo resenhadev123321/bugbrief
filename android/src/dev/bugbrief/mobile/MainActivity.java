@@ -12,7 +12,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.JavascriptInterface;
+import java.net.URI;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -25,14 +25,19 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.net.URL;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.JSONObject;
+import java.nio.charset.StandardCharsets;
 
 public class MainActivity extends Activity {
 
     private static final String PREFS = "bugbrief_mobile_prefs";
     private static final String KEY_SERVER_URL = "server_url";
     private static final String KEY_OFFLINE_ONLY = "offline_only";
-    // Pre-filled with local Wi-Fi server default; editable anytime inside the app.
-    private static final String DEFAULT_SERVER_URL = "http://192.168.3.45:8787";
+    private static final String DEFAULT_SERVER_URL = "";
     private static final String OFFLINE_ASSET_URL = "file:///android_asset/offline_app.html";
     private static final int FILE_CHOOSER_REQ = 1001;
 
@@ -41,6 +46,10 @@ public class MainActivity extends Activity {
     private View customVideoView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private ValueCallback<Uri[]> filePathCallback;
+    private final Object updateLock = new Object();
+    private boolean updateInProgress;
+    private long updateLastCheck;
+    private String updateResponse = "null";
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -65,24 +74,47 @@ public class MainActivity extends Activity {
         ws.setAllowFileAccess(false);
         ws.setAllowFileAccessFromFileURLs(false);
         ws.setAllowUniversalAccessFromFileURLs(false);
-        ws.setAllowContentAccess(true);
         ws.setMediaPlaybackRequiresUserGesture(false);
         ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
-        ws.setUserAgentString(ws.getUserAgentString() + " BugBriefAndroid/0.1.0");
+        ws.setUserAgentString(ws.getUserAgentString() + " BugBriefAndroid/" + installedVersion());
 
-        webView.addJavascriptInterface(new AndroidBridge(), "BugBriefAndroid");
+        ws.setJavaScriptCanOpenWindowsAutomatically(false);
+        ws.setAllowContentAccess(false);
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                // Use bundled updater code and the APK's version, even on a remote server.
+                if (url != null && url.equals(view.getUrl()) && isUpdaterPage(url)) {
+                    injectUpdater(view);
+                }
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request != null ? request.getUrl() : null;
-                return handleNavigation(uri);
+                if (request == null || !request.isForMainFrame()) return true;
+                if (uri != null && "bugbrief".equals(uri.getScheme())) {
+                    if (!isUpdaterPage(view.getUrl())) return true;
+                    String action = uri.toString();
+                    if ("bugbrief://updates".equals(action)) requestReleaseMetadata();
+                    if (request.hasGesture()) {
+                        if ("bugbrief://settings".equals(action)) showServerDialog();
+                        if ("bugbrief://retry".equals(action) && view.getUrl().startsWith(OFFLINE_ASSET_URL)) {
+                            getSharedPreferences(PREFS, MODE_PRIVATE).edit().putBoolean(KEY_OFFLINE_ONLY, false).apply();
+                            loadInitialPage();
+                        }
+                    }
+                    return true;
+                }
+                return handleNavigation(uri, request.hasGesture());
             }
 
             @SuppressWarnings("deprecation")
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, String url) {
-                return handleNavigation(url != null ? Uri.parse(url) : null);
+                return handleNavigation(url != null ? Uri.parse(url) : null, false);
             }
 
             @Override
@@ -201,39 +233,32 @@ public class MainActivity extends Activity {
 
     private static boolean isAllowedServerUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.trim().isEmpty()) return false;
-        Uri uri = Uri.parse(rawUrl.trim());
-        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
-        String host = uri.getHost();
-        if (host == null || host.trim().isEmpty()) return false;
-        if ("https".equals(scheme)) {
-            return true;
+        try {
+            URI address = new URI(rawUrl);
+            String host = address.getHost();
+            if (host == null || address.getRawUserInfo() != null || address.getRawQuery() != null
+                || address.getRawFragment() != null || address.getPort() == 0 || address.getPort() > 65535
+                || !(address.getRawPath().isEmpty() || "/".equals(address.getRawPath()))) return false;
+            return "https".equals(address.getScheme())
+                || ("http".equals(address.getScheme()) && isPrivateOrLoopbackHost(host));
+        } catch (Exception invalid) {
+            return false;
         }
-        if ("http".equals(scheme)) {
-            return isPrivateOrLoopbackHost(host);
-        }
-        return false;
     }
 
-    private boolean handleNavigation(Uri uri) {
+    private boolean sameServer(Uri page) {
+        String configured = getServerUrl();
+        if (configured.isEmpty()) return false;
+        Uri origin = Uri.parse(configured);
+        return origin.getScheme().equals(page.getScheme())
+            && origin.getEncodedAuthority().equalsIgnoreCase(page.getEncodedAuthority());
+    }
+
+    private boolean handleNavigation(Uri uri, boolean gesture) {
         if (uri == null) return true;
-        String full = uri.toString();
-        if (full.startsWith("file:///android_asset/")) {
-            return false;
-        }
-        String scheme = uri.getScheme() != null ? uri.getScheme().toLowerCase() : "";
-        if (!"http".equals(scheme) && !"https".equals(scheme)) {
-            // Block javascript:, file:, content:, intent:, etc.
-            return true;
-        }
-        Uri configured = Uri.parse(getServerUrl());
-        String cfgScheme = configured.getScheme() != null ? configured.getScheme().toLowerCase() : "";
-        String cfgHost = configured.getHost() != null ? configured.getHost().toLowerCase() : "";
-        int cfgPort = configured.getPort();
-        String navHost = uri.getHost() != null ? uri.getHost().toLowerCase() : "";
-        int navPort = uri.getPort();
-        if (scheme.equals(cfgScheme) && navHost.equals(cfgHost) && navPort == cfgPort && isAllowedServerUrl(getServerUrl())) {
-            return false;
-        }
+        if (sameServer(uri)) return false;
+        if (!gesture || !"https".equals(uri.getScheme()) || uri.getHost() == null
+                || uri.getUserInfo() != null) return true;
         // Open external http/https links outside the privileged WebView bridge
         try {
             Intent external = new Intent(Intent.ACTION_VIEW, uri);
@@ -252,13 +277,111 @@ public class MainActivity extends Activity {
         return url;
     }
 
+    private String installedVersion() {
+        try {
+            String version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+            return version != null && version.matches("[0-9]+\\.[0-9]+\\.[0-9]+") ? version : "";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private boolean isUpdaterPage(String url) {
+        if (url == null) return false;
+        Uri page = Uri.parse(url);
+        if ("file".equals(page.getScheme())) {
+            return "/android_asset/offline_app.html".equals(page.getPath());
+        }
+        return sameServer(page) && "/app".equals(page.getPath());
+    }
+
+    private void injectUpdater(WebView view) {
+        String version = installedVersion();
+        if (version.isEmpty()) return;
+        try (InputStream input = getAssets().open("ui/updater.js");
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int len;
+            while ((len = input.read(buffer)) != -1) output.write(buffer, 0, len);
+            String script = new String(output.toByteArray(), StandardCharsets.UTF_8);
+            // Expose only fixed actions in the main document, never a Java object in frames.
+            String actions = "(function(){if(window.BugBriefAndroid)return;"
+                + "window.BugBriefAndroid={openServerSettings:()=>location.href='bugbrief://settings',"
+                + "retryServer:()=>location.href='bugbrief://retry',"
+                + "requestUpdateRelease:()=>location.href='bugbrief://updates'};"
+                + "for(const id of ['android-cfg-btn','android-server-card'])document.getElementById(id)?.classList.remove('hidden');"
+                + "for(const id of ['android-cfg-btn','android-cfg-btn-2'])document.getElementById(id)?.addEventListener('click',window.BugBriefAndroid.openServerSettings);"
+                + "})();";
+            view.evaluateJavascript(actions + script + "\nwindow.BugBriefUpdater.mount({version:'" +
+                version + "',platform:'android'});", null);
+        } catch (Exception ignored) {
+            // Update errors must never prevent the offline app from opening.
+        }
+    }
+
+    private void deliverUpdateRelease(String response) {
+        runOnUiThread(() -> {
+            if (webView != null && isUpdaterPage(webView.getUrl())) {
+                webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('bugbrief-update-release',{detail:"
+                    + JSONObject.quote(response) + "}));", null);
+            }
+        });
+    }
+
+    private void requestReleaseMetadata() {
+        synchronized (updateLock) {
+            if (updateInProgress) return;
+            // Bound requests from the WebView bridge, including a configured remote server.
+            if (System.currentTimeMillis() - updateLastCheck < 15000) {
+                deliverUpdateRelease(updateResponse);
+                return;
+            }
+            updateInProgress = true;
+        }
+        new Thread(() -> {
+            String result = "null";
+            HttpsURLConnection connection = null;
+            try {
+                connection = (HttpsURLConnection) new URL(
+                    "https://api.github.com/repos/resenhadev123321/bugbrief/releases/latest").openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setConnectTimeout(4000);
+                connection.setReadTimeout(5000);
+                connection.setRequestProperty("Accept", "application/vnd.github+json");
+                connection.setRequestProperty("User-Agent", "BugBriefAndroid/" + installedVersion());
+                if (connection.getResponseCode() == 200) {
+                    try (InputStream in = connection.getInputStream();
+                         ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                        byte[] buf = new byte[8192];
+                        int n;
+                        while ((n = in.read(buf)) != -1) {
+                            if (out.size() + n > 512 * 1024) throw new java.io.IOException("Release too large");
+                            out.write(buf, 0, n);
+                        }
+                        result = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8)).toString();
+                    }
+                }
+            } catch (Exception ignored) {
+                // Unavailable network or rate limit: report an error, never a stale update.
+            } finally {
+                if (connection != null) connection.disconnect();
+                synchronized (updateLock) {
+                    updateResponse = result;
+                    updateLastCheck = System.currentTimeMillis();
+                    updateInProgress = false;
+                }
+                deliverUpdateRelease(result);
+            }
+        }, "bugbrief-update-check").start();
+    }
+
     private boolean isOfflineOnly() {
         SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         return prefs.getBoolean(KEY_OFFLINE_ONLY, false);
     }
 
     private void loadInitialPage() {
-        if (isOfflineOnly()) {
+        if (isOfflineOnly() || getServerUrl().isEmpty()) {
             webView.loadUrl(OFFLINE_ASSET_URL);
         } else {
             String base = getServerUrl().replaceAll("/+$", "");
@@ -274,7 +397,7 @@ public class MainActivity extends Activity {
             box.setPadding(pad, pad, pad, pad);
 
             TextView hint = new TextView(this);
-            hint.setText("Use o endereço da sua rede Wi-Fi ou uma URL com HTTPS para acessar o servidor pela internet.");
+            hint.setText("Use HTTPS. Para testes em rede local confiável, digite http:// e o IP privado. HTTP não protege os dados em trânsito.");
             hint.setTextColor(Color.parseColor("#ced2d3"));
             hint.setTextSize(14f);
             hint.setPadding(0, 0, 0, pad / 2);
@@ -293,10 +416,7 @@ public class MainActivity extends Activity {
                     .setView(box)
                     .setPositiveButton("Conectar", (d, w) -> {
                         String url = input.getText().toString().trim();
-                        if (!url.startsWith("http://") && !url.startsWith("https://")) {
-                            String candidateHost = url.split("[/:]")[0];
-                            url = (isPrivateOrLoopbackHost(candidateHost) ? "http://" : "https://") + url;
-                        }
+                        if (!url.contains("://")) url = "https://" + url;
                         if (!isAllowedServerUrl(url)) {
                             Toast.makeText(
                                     MainActivity.this,
@@ -348,25 +468,4 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    public class AndroidBridge {
-        @JavascriptInterface
-        public String getServerUrl() {
-            return MainActivity.this.getServerUrl();
-        }
-
-        @JavascriptInterface
-        public void openServerSettings() {
-            showServerDialog();
-        }
-
-        @JavascriptInterface
-        public void retryServer() {
-            runOnUiThread(() -> {
-                getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putBoolean(KEY_OFFLINE_ONLY, false)
-                        .apply();
-                loadInitialPage();
-            });
-        }
-    }
 }
